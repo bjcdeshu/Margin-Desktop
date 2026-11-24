@@ -873,6 +873,38 @@ namespace MarginDesktop.WinSystem
             return !dragIntersects;
         }
 
+        // WeChat 4.x passive selection hygiene:
+        // Clicking contacts, double-clicking avatars/images, or vertical scrolling in Weixin/WeChat must NEVER send synthetic Ctrl+C.
+        // Require a genuine horizontal or diagonal text-selection drag (>= 16 physical px horizontal span, not pure vertical scroll).
+        public static bool ShouldAllowPassiveClipboardFallbackForDrag(
+            string processName,
+            PhysicalPoint downPoint,
+            PhysicalPoint upPoint,
+            bool isMultiClick)
+        {
+            string stem = ForegroundGuard.NormalizeProcessStem(processName);
+            if (stem == "weixin" || stem == "wechat")
+            {
+                if (isMultiClick)
+                {
+                    return false;
+                }
+                int dx = Math.Abs(upPoint.X - downPoint.X);
+                int dy = Math.Abs(upPoint.Y - downPoint.Y);
+                if (dx < 16)
+                {
+                    return false;
+                }
+                if (dy > dx * 4 && dx < 32)
+                {
+                    return false;
+                }
+                long distSq = (long)dx * dx + (long)dy * dy;
+                return distSq >= 256L;
+            }
+            return true;
+        }
+
         private static string TrimAndBound(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;

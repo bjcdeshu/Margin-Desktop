@@ -66,11 +66,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Mar
 
 | 快捷键 | 功能 | 浏览器（Chrome/Edge）前台行为 |
 |---|---|---|
-| **`Alt + S`** | **屏幕框选直译**（松开鼠标即刻离线 OCR 直译，卡片支持「视觉精翻」） | **始终可用**（用于翻译网页 Canvas、视频帧、不可选图片） |
+| **`Alt + S`** | **屏幕框选直译**（优先启用 `PP-OCRv6` 离线高精度识别，回退 Win11 OCR，支持「视觉精翻」） | **始终可用**（用于翻译网页 Canvas、视频帧、不可选图片） |
 | **`Ctrl + Alt + T`** | **快捷翻译窗口**（自动识别新复制的剪贴板文字或图片） | **始终可用** |
 | **`Alt + D`** | **划词直译**（跳过浮条，直接弹出译文卡片） | 自动礼让浏览器原生地址栏快捷键 |
-| **`Alt + I`** | **输入框显式原位译写**（保留 `Ctrl+Z` 撤销栈） | 自动礼让浏览器端 Margin 扩展 |
-| **连按三次空格** | **桌面输入框极速译写**（终端/IDE/密码框/全屏游戏自动禁用） | 自动礼让浏览器端 Margin 扩展 |
+| **`Alt + I`** | **输入框显式原位译写**（微型胶囊提示，`Esc`/点击即取消，保留 `Ctrl+Z` 撤销栈） | 自动礼让浏览器端 Margin 扩展 |
+| **连按三次空格** | **桌面输入框极速译写**（支持微信 4.2 与 Antigravity/Cursor 对话框；终端/密码框/全屏游戏自动禁用） | 自动礼让浏览器端 Margin 扩展 |
 | **鼠标划词** | **Quiet Paper 悬浮工具条**（翻译 / 解释 / 总结，不抢焦点） | 自动礼让浏览器端 Margin 扩展 |
 
 ---
@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Mar
 
 ## 7. 全量自动化验证
 
-运行以下命令可执行完整的编译、**12 组核心单元/集成测试**（含本地 Mock 服务 4 层 Temperature 自愈、429 多 Key 轮询、DPAPI 磁盘零明文扫描、术语保护与缓存精准失效、Win11 离线中英 OCR 零剪贴板污染、以及 **WinShun 常驻插件 JSON-RPC 2.0 全生命周期集成测试**）、UI 离线截图渲染及真实常驻进程内存/`--quit` 退出审计：
+运行以下命令可执行完整的编译、**13 组核心单元/集成测试**（含本地 Mock 服务 4 层 Temperature 自愈、429 多 Key 轮询、DPAPI 磁盘零明文扫描、术语保护与缓存精准失效、`PP-OCRv6` 中英数混排与深色 UI 识别零剪贴板污染、Antigravity 对话框解锁与微信 4.2 安全粘贴、以及 **WinShun 常驻插件 JSON-RPC 2.0 全生命周期集成测试**）、UI 离线截图渲染及真实常驻进程内存/`--quit` 退出审计：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Margin-Desktop\scripts\verify.ps1

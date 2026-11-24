@@ -93,7 +93,7 @@ namespace MarginDesktop.UI {
     public bool SuppressTripleSpaceInSensitiveApps = true;
     public bool LaunchAtLoginSilentTray = false;
     public List<string> BrowserProcessNames = new List<string> { "chrome", "msedge", "brave", "vivaldi", "arc", "firefox" };
-    public List<string> TripleSpaceBlacklist = new List<string> { "WindowsTerminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "Code.exe", "Antigravity.exe", "idea64.exe", "KeePass.exe", "1Password.exe" };
+    public List<string> TripleSpaceBlacklist = new List<string> { "WindowsTerminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe", "KeePass.exe", "1Password.exe" };
 
     public List<UiChannelItem> Channels = new List<UiChannelItem>();
     public List<UiGlossaryItem> Glossary = new List<UiGlossaryItem>();

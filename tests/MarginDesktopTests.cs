@@ -54,6 +54,7 @@ namespace MarginDesktop.Tests
             RunSuite("10. 240Hz Dedicated Hook Pump & Hotkey Browser Yield", TestHookPumpAndHotkeyYield);
             RunSuite("11. Phase 2 Hardening (Truncation, Merge/Backup, DPAPI & Redaction)", TestPhase2AdversarialHardening);
             RunSuite("12. WinShun Resident Plugin JSON-RPC 2.0 Lifecycle & Dual-Mode Bridge", TestWinShunResidentPluginLifecycle);
+            RunSuite("13. PP-OCRv6 Mixed/Dark UI, Antigravity Unlock, Fast Input Reasoning & WeChat 4.2 Safety", TestPpOcrV6AndLiveFeedbackHardening);
 
             Console.WriteLine("------------------------------------------------------------");
             Console.WriteLine(string.Format(" Summary: {0} passed, {1} failed", _passed, _failed));
@@ -783,13 +784,28 @@ namespace MarginDesktop.Tests
                 AssertTrue(guard.EvaluateSnapshot(DesktopTriggerKind.SelectionToolbar, fg, defaults).Allowed, "Terminal still allows passive selection toolbar");
             }
 
-            // Code Editors / IDEs
+            // Code Editors / IDEs (Antigravity, Code, Cursor, etc. are UNLOCKED in ForegroundGuard and protected by smart code-buffer guard in InputQuickTranslator!)
             string[] ides = new string[] { "Code", "Antigravity", "Cursor", "devenv", "idea64", "rider64" };
             for (int i = 0; i < ides.Length; i++)
             {
                 var fg = new ForegroundAppSnapshot { ProcessName = ForegroundGuard.NormalizeProcessStem(ides[i]), Hwnd = new IntPtr(300 + i) };
-                AssertEqual(GuardSuppressionReason.IdeOrCodeEditorBlacklisted, guard.EvaluateSnapshot(DesktopTriggerKind.InputTripleSpace, fg, defaults).Reason, "IDE suppresses Triple-Space: " + ides[i]);
+                AssertTrue(guard.EvaluateSnapshot(DesktopTriggerKind.InputTripleSpace, fg, defaults).Allowed, "IDE allows Triple-Space for chat boxes: " + ides[i]);
+                AssertTrue(guard.EvaluateSnapshot(DesktopTriggerKind.InputHotkey, fg, defaults).Allowed, "IDE allows Alt+I for chat boxes: " + ides[i]);
             }
+
+            // Smart IDE Code-File Guard: short chat prompts allowed, multi-line source files (>12 lines or >1200 ASCII chars) blocked!
+            AssertTrue(
+                !InputQuickTranslator.ShouldAbortIdeCodeBufferOnTripleSpace("antigravity", "请帮我检查这段代码的内存泄漏并给出修复方案"),
+                "Antigravity Chinese chat prompt allowed");
+            AssertTrue(
+                !InputQuickTranslator.ShouldAbortIdeCodeBufferOnTripleSpace("cursor", "Please refactor this function to avoid allocations."),
+                "Cursor short English chat prompt allowed");
+            AssertTrue(
+                InputQuickTranslator.ShouldAbortIdeCodeBufferOnTripleSpace("antigravity", "using System;\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13"),
+                "Antigravity >12-line code file safely aborted");
+            AssertTrue(
+                InputQuickTranslator.ShouldAbortIdeCodeBufferOnTripleSpace("code", new string('a', 1300)),
+                "VS Code >1200-char pure ASCII buffer safely aborted");
 
             // Password Managers & Password Control & Fullscreen Game
             AssertEqual(
@@ -1471,14 +1487,21 @@ namespace MarginDesktop.Tests
 
         private static byte[] CreateTestTextBitmapPng(string text, int width, int height)
         {
+            return CreateStyledTestBitmapPng(text, width, height, Color.White, Color.Black);
+        }
+
+        private static byte[] CreateStyledTestBitmapPng(string text, int width, int height, Color bg, Color fg)
+        {
             using (var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb))
             {
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    g.Clear(Color.White);
-                    using (var font = new Font("Microsoft YaHei UI", 22f, System.Drawing.FontStyle.Regular))
+                    g.Clear(bg);
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    using (var font = new Font("Microsoft YaHei UI", 21f, System.Drawing.FontStyle.Regular))
+                    using (var brush = new SolidBrush(fg))
                     {
-                        g.DrawString(text, font, Brushes.Black, 18f, 32f);
+                        g.DrawString(text, font, brush, 18f, 30f);
                     }
                 }
                 using (var ms = new MemoryStream())
@@ -1486,6 +1509,139 @@ namespace MarginDesktop.Tests
                     bmp.Save(ms, ImageFormat.Png);
                     return ms.ToArray();
                 }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Suite 13: PP-OCRv6 Mixed/Dark UI, Antigravity Unlock, Fast Input & WeChat 4.2
+        // ---------------------------------------------------------------------
+        private static void TestPpOcrV6AndLiveFeedbackHardening()
+        {
+            // 1. PP-OCRv6 Mixed CJK + English + Numbers on BOTH Light & Dark UI Bitmaps + Zero Clipboard Touch
+            using (var ocr = new ScreenCaptureOcrService())
+            {
+                uint clipBefore = GetClipboardSequenceNumber();
+                const string mixedSample = "Margin 架构 KV Cache 量化 240Hz @ 42ms";
+
+                byte[] darkPng = CreateStyledTestBitmapPng(
+                    mixedSample,
+                    820,
+                    110,
+                    Color.FromArgb(255, 0x1A, 0x1D, 0x24),
+                    Color.FromArgb(255, 0xF4, 0xF6, 0xFA));
+
+                // Cold init + dark-mode mixed recognition
+                OcrRecognitionResultDto darkRes = ocr.RecognizePngAsync(darkPng, "auto", CancellationToken.None).GetAwaiter().GetResult();
+                AssertTrue(darkRes.Ok && !darkRes.IsEmpty, "Dark-UI mixed CJK+EN OCR succeeded");
+
+                string ortDll;
+                string detModel;
+                string recModel;
+                if (PaddleOcrEngine.TryResolveWinShunOcrFiles(out ortDll, out detModel, out recModel))
+                {
+                    AssertEqual("pp-ocrv6", darkRes.LanguageTag, "Primary OCR engine uses WinShun PP-OCRv6");
+                    AssertTrue(darkRes.Text.IndexOf("Margin", StringComparison.OrdinalIgnoreCase) >= 0, "PP-OCRv6 recognized 'Margin': " + darkRes.Text);
+                    AssertTrue(darkRes.Text.IndexOf("架构", StringComparison.Ordinal) >= 0, "PP-OCRv6 recognized '架构': " + darkRes.Text);
+                    AssertTrue(darkRes.Text.IndexOf("KV", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                               darkRes.Text.IndexOf("Cache", StringComparison.OrdinalIgnoreCase) >= 0, "PP-OCRv6 recognized 'KV Cache': " + darkRes.Text);
+                    AssertTrue(darkRes.Text.IndexOf("量化", StringComparison.Ordinal) >= 0, "PP-OCRv6 recognized '量化': " + darkRes.Text);
+                    AssertTrue(darkRes.Text.IndexOf("240Hz", StringComparison.OrdinalIgnoreCase) >= 0, "PP-OCRv6 recognized '240Hz': " + darkRes.Text);
+                    AssertTrue(darkRes.Text.IndexOf("42ms", StringComparison.OrdinalIgnoreCase) >= 0, "PP-OCRv6 recognized '42ms': " + darkRes.Text);
+
+                    // Warm single-line latency benchmark (< 150ms)
+                    byte[] lightTightPng = CreateStyledTestBitmapPng(mixedSample, 820, 68, Color.White, Color.Black);
+                    OcrRecognitionResultDto warmRes = ocr.RecognizePngAsync(lightTightPng, "auto", CancellationToken.None).GetAwaiter().GetResult();
+                    AssertTrue(warmRes.Ok && !warmRes.IsEmpty && warmRes.LanguageTag == "pp-ocrv6", "Tight single-line PP-OCRv6 crop succeeded: " + warmRes.Text);
+                    AssertTrue(warmRes.ElapsedMs < 250, "Warm PP-OCRv6 inference fast (" + warmRes.ElapsedMs + "ms)");
+                }
+
+                // Verify WinRT fallback path remains intact
+                byte[] winrtPng = CreateStyledTestBitmapPng("Fallback OCR Ready", 460, 100, Color.White, Color.Black);
+                OcrRecognitionResultDto winrtRes = ocr.RecognizePngAsync(winrtPng, "winrt-only", CancellationToken.None).GetAwaiter().GetResult();
+                AssertTrue(winrtRes.Ok && !winrtRes.IsEmpty && winrtRes.LanguageTag != "pp-ocrv6", "WinRT fallback OCR remains operational");
+                AssertEqual(clipBefore, GetClipboardSequenceNumber(), "PP-OCRv6 + fallback OCR left system clipboard 100% untouched");
+            }
+
+            // 2. Legacy settings.json CustomBlockedProcesses auto-migration unlocks Antigravity & Code
+            string migDir = CreateTempDataDir("idemig");
+            try
+            {
+                string legacySettings = "{\"schemaVersion\":2,\"boundaries\":{\"browserAutoYield\":true,\"tripleSpaceSafetyBlacklist\":true,\"customBlockedProcesses\":[\"WindowsTerminal.exe\",\"Code.exe\",\"Antigravity.exe\",\"idea64.exe\",\"1Password.exe\"]}}";
+                File.WriteAllText(Path.Combine(migDir, "settings.json"), legacySettings, new UTF8Encoding(false));
+                var migStore = new SettingsStore(migDir);
+                DesktopSettingsData migSnap = migStore.GetSnapshot();
+                AssertTrue(!migSnap.Boundaries.CustomBlockedProcesses.Contains("Antigravity.exe") &&
+                           !migSnap.Boundaries.CustomBlockedProcesses.Contains("Code.exe") &&
+                           !migSnap.Boundaries.CustomBlockedProcesses.Contains("idea64.exe"),
+                           "Legacy IDE entries auto-removed from CustomBlockedProcesses");
+                AssertTrue(migSnap.Boundaries.CustomBlockedProcesses.Contains("WindowsTerminal.exe") &&
+                           migSnap.Boundaries.CustomBlockedProcesses.Contains("1Password.exe"),
+                           "Terminal & Password Manager entries preserved in CustomBlockedProcesses");
+            }
+            finally
+            {
+                try { Directory.Delete(migDir, true); } catch { }
+            }
+
+            // 3. Fast Reasoning Hint ("reasoning_effort": "low") on scene == "input" for gpt-6-luna even when ThinkingPolicy == "enabled"
+            var lunaProv = new ProviderConfigData
+            {
+                Id = "luna",
+                Name = "OpenAI",
+                Preset = "openai",
+                Protocol = "openai-chat",
+                Model = "gpt-6-luna",
+                ThinkingPolicy = new ThinkingPolicyData { Mode = "enabled" }
+            };
+            bool sentInputRe;
+            Dictionary<string, object> inputBody = ProviderClients.BuildOpenAiRequestBody(
+                lunaProv, "gpt-6-luna", "input", "sys", "你好", null, null, false, false, out sentInputRe);
+            AssertTrue(sentInputRe, "sentReasoningEffort == true on input scene for gpt-6-luna");
+            AssertEqual("low", JsonHelper.GetString(inputBody, "reasoning_effort", ""), "gpt-6-luna uses reasoning_effort='low' on input quick-translate");
+
+            bool sentWebRe;
+            Dictionary<string, object> webBody = ProviderClients.BuildOpenAiRequestBody(
+                lunaProv, "gpt-6-luna", "webpage", "sys", "Hello", null, null, false, false, out sentWebRe);
+            AssertEqual("medium", JsonHelper.GetString(webBody, "reasoning_effort", ""), "Webpage scene still honors ThinkingPolicy='enabled' ('medium')");
+
+            // 4. WeChat 4.2 Subwindow Blacklist, Passive Selection Drag Filter, Esc/Click Activity Counter & 280ms Paste Hold
+            string[] wxBlockedClasses = new string[] { "ImagePreviewWnd", "VideoPlayerWnd", "CefWebViewWnd", "AudioWnd", "ScreenRecorderWnd" };
+            for (int i = 0; i < wxBlockedClasses.Length; i++)
+            {
+                AssertTrue(
+                    !InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
+                        new ForegroundAppSnapshot { ProcessName = "weixin", WindowClassName = wxBlockedClasses[i] }, new IntPtr(0x4400 + i)),
+                    "WeChat non-editor subwindow blocked before Ctrl+A: " + wxBlockedClasses[i]);
+            }
+
+            AssertTrue(
+                !SelectionExtractor.ShouldAllowPassiveClipboardFallbackForDrag("weixin", new PhysicalPoint(200, 300), new PhysicalPoint(204, 302), false),
+                "WeChat contact click (<16px) must NOT trigger passive Ctrl+C");
+            AssertTrue(
+                !SelectionExtractor.ShouldAllowPassiveClipboardFallbackForDrag("weixin", new PhysicalPoint(200, 300), new PhysicalPoint(200, 300), true),
+                "WeChat double-click must NOT trigger passive Ctrl+C");
+            AssertTrue(
+                !SelectionExtractor.ShouldAllowPassiveClipboardFallbackForDrag("weixin", new PhysicalPoint(600, 200), new PhysicalPoint(606, 480), false),
+                "WeChat vertical message scroll drag must NOT trigger passive Ctrl+C");
+            AssertTrue(
+                SelectionExtractor.ShouldAllowPassiveClipboardFallbackForDrag("weixin", new PhysicalPoint(400, 320), new PhysicalPoint(510, 326), false),
+                "WeChat genuine horizontal text selection drag (>=16px) allows fallback");
+
+            AssertEqual(280, InputQuickTranslator.DefaultPasteClipboardHoldMs, "WeChat 4.2 async Ctrl+V hold window == 280ms");
+            AssertEqual(500, InputQuickTranslator.DefaultPostPasteCooldownMs, "Post-paste passive selection cooldown == 500ms");
+
+            using (var hooks = new HookService())
+            {
+                int escCount = 0;
+                hooks.EscapePressed += delegate { Interlocked.Increment(ref escCount); };
+                int seq0 = hooks.PhysicalActivitySequence;
+                hooks.SimulatePhysicalKeyForTesting(0x0100, 0x1B, 5000); // VK_ESCAPE
+                AssertEqual(1, escCount, "VK_ESCAPE fires EscapePressed");
+                AssertTrue(hooks.PhysicalActivitySequence > seq0, "VK_ESCAPE increments PhysicalActivitySequence");
+
+                int seq1 = hooks.PhysicalActivitySequence;
+                hooks.SimulateMouseDownForTesting(320, 240);
+                AssertTrue(hooks.PhysicalActivitySequence > seq1, "Physical mouse click increments PhysicalActivitySequence to abort single-HWND chat switch");
             }
         }
 

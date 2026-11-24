@@ -611,6 +611,7 @@ namespace MarginDesktop.Core
             bdDict["tripleSpaceSafetyBlacklist"] = bd.TripleSpaceSafetyBlacklist;
             bdDict["clipboardFallback"] = bd.ClipboardFallback;
             bdDict["autoStartInTray"] = bd.AutoStartInTray;
+            bdDict["ideTripleSpaceUnlockedV2"] = true;
             bdDict["customBlockedProcesses"] = bd.CustomBlockedProcesses ?? new List<string>();
             root["boundaries"] = bdDict;
 
@@ -718,7 +719,30 @@ namespace MarginDesktop.Core
                 if (bdDict.ContainsKey("autoStartInTray")) settings.Boundaries.AutoStartInTray = JsonHelper.GetBool(bdDict, "autoStartInTray", false);
                 if (bdDict.ContainsKey("customBlockedProcesses"))
                 {
-                    settings.Boundaries.CustomBlockedProcesses = MarginConfigImporter.SplitMultiValues(bdDict["customBlockedProcesses"]);
+                    var loadedBlocked = MarginConfigImporter.SplitMultiValues(bdDict["customBlockedProcesses"]);
+                    if (!JsonHelper.GetBool(bdDict, "ideTripleSpaceUnlockedV2", false) && loadedBlocked != null)
+                    {
+                        var migratedBlocked = new List<string>(loadedBlocked.Count);
+                        for (int i = 0; i < loadedBlocked.Count; i++)
+                        {
+                            string entry = (loadedBlocked[i] ?? "").Trim();
+                            string stem = entry.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                                ? entry.Substring(0, entry.Length - 4).Trim()
+                                : entry;
+                            if (string.Equals(stem, "code", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(stem, "antigravity", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(stem, "cursor", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(stem, "devenv", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(stem, "idea64", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(stem, "rider64", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                            migratedBlocked.Add(entry);
+                        }
+                        loadedBlocked = migratedBlocked;
+                    }
+                    settings.Boundaries.CustomBlockedProcesses = loadedBlocked;
                 }
             }
 

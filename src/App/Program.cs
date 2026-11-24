@@ -582,6 +582,7 @@ namespace MarginDesktop.App
         // Lazily instantiated UI surfaces for ~20-30MB cold resident memory!
         private SelectionToolbarWindow _toolbar;
         private DispatcherTimer _toolbarAutoHideTimer;
+        private InputStatusPillWindow _inputStatusPill;
         private RegionOverlayWindow _regionOverlay;
         private ResultCardWindow _resultCard;
         private QuickTranslateWindow _quickWindow;
@@ -594,6 +595,8 @@ namespace MarginDesktop.App
 
         private string _pendingSelectionText;
         private PhysicalPoint _pendingSelectionPoint;
+        private PhysicalPoint _activeInputPillAnchor;
+        private volatile bool _inputCancelNotified;
         private string _lastToolbarFingerprint;
         private long _lastToolbarShownAtMs;
         private IntPtr _lastPassiveHwnd;
@@ -663,6 +666,11 @@ namespace MarginDesktop.App
                 _lastInputTelemetry = tel;
                 RefreshRuntimeStatusFromCurrentSettings();
             };
+            _inputTranslator.PhaseBTranslationStarting += delegate(PhysicalPoint anchor, string text)
+            {
+                _activeInputPillAnchor = anchor;
+                EnsureInputStatusPill().ShowTranslating(anchor, text);
+            };
             _windowPrefs = new WindowPreferences(Path.Combine(_dataDirectory, "window-state.json"));
 
             _lastSmartClipboardSeq = GetClipboardSequenceNumber();
@@ -693,6 +701,7 @@ namespace MarginDesktop.App
             _hookService.MouseSelectionCompleted += OnMouseSelectionCompleted;
             _hookService.PointerPressed += OnGlobalPointerPressed;
             _hookService.TripleSpaceTriggered += OnTripleSpaceTriggered;
+            _hookService.EscapePressed += OnGlobalEscapePressed;
             _hotkeyService.HotkeyTriggered += OnHotkeyTriggered;
 
             _hookService.Start();
@@ -966,6 +975,7 @@ namespace MarginDesktop.App
         private void OnGlobalPointerPressed(object sender, PointerDownOutsideEventArgs e)
         {
             if (_shuttingDown) return;
+            CancelActiveInputTranslateByUserInterrupt();
             _app.Dispatcher.BeginInvoke(new Action(delegate
             {
                 if (_toolbar != null && _toolbar.IsVisible && !_toolbar.ContainsScreenPoint(e.Point.X, e.Point.Y))
@@ -973,6 +983,39 @@ namespace MarginDesktop.App
                     HideToolbarIfVisible();
                 }
             }));
+        }
+
+        private void OnGlobalEscapePressed(object sender, EventArgs e)
+        {
+            if (_shuttingDown) return;
+            CancelActiveInputTranslateByUserInterrupt();
+        }
+
+        private void CancelActiveInputTranslateByUserInterrupt()
+        {
+            if (_inputTranslator == null || !_inputTranslator.IsBusy) return;
+            CancellationTokenSource cts = _inputQuickCts;
+            if (cts != null && !cts.IsCancellationRequested)
+            {
+                _inputCancelNotified = true;
+                try { cts.Cancel(); } catch { }
+                PostUi(delegate
+                {
+                    if (!_shuttingDown)
+                    {
+                        EnsureInputStatusPill().ShowFailure(_activeInputPillAnchor, "译写已取消", 900);
+                    }
+                });
+            }
+        }
+
+        private InputStatusPillWindow EnsureInputStatusPill()
+        {
+            if (_inputStatusPill == null)
+            {
+                _inputStatusPill = new InputStatusPillWindow();
+            }
+            return _inputStatusPill;
         }
 
         private bool IsPointInsideOwnMarginWindows(PhysicalPoint pt)
@@ -999,9 +1042,11 @@ namespace MarginDesktop.App
         private void OnMouseSelectionCompleted(object sender, MouseSelectionCompletedEventArgs e)
         {
             if (_shuttingDown || !_selectionAutoToolbar) return;
+            if (_inputTranslator != null && _inputTranslator.ShouldSuppressPassiveSelection) return;
 
             _app.Dispatcher.BeginInvoke(new Action(delegate
             {
+                if (_inputTranslator != null && _inputTranslator.ShouldSuppressPassiveSelection) return;
                 if (_regionOverlay != null && _regionOverlay.IsActive) return;
                 if (IsPointInsideOwnMarginWindows(e.UpPoint)) return;
 
@@ -1016,9 +1061,11 @@ namespace MarginDesktop.App
                 }
 
                 DesktopSettingsData snap = _settingsStore.GetSnapshot();
-                // NEVER simulate Ctrl+C in terminal emulators or password managers
+                // NEVER simulate Ctrl+C in terminal emulators or password managers, or on non-selection clicks/scrolls in WeChat!
                 bool unsafeChord = eval.Foreground != null && _foregroundGuard.IsUnsafeForSyntheticInputChords(eval.Foreground);
-                bool allowClip = !unsafeChord && snap.Boundaries != null && snap.Boundaries.ClipboardFallback;
+                string fgProc = eval.Foreground != null ? eval.Foreground.ProcessName : "";
+                bool dragAllowsClip = SelectionExtractor.ShouldAllowPassiveClipboardFallbackForDrag(fgProc, e.DownPoint, e.UpPoint, e.IsMultiClick);
+                bool allowClip = !unsafeChord && dragAllowsClip && snap.Boundaries != null && snap.Boundaries.ClipboardFallback;
 
                 IntPtr fgHwnd = eval.Foreground != null ? eval.Foreground.Hwnd : IntPtr.Zero;
                 CancelPreviousSelectionExtract();
@@ -1124,15 +1171,66 @@ namespace MarginDesktop.App
         private void TriggerInputQuickTranslate(bool byTripleSpace)
         {
             if (_inputTranslator.IsBusy) return;
+
+            DesktopTriggerKind trigKind = byTripleSpace ? DesktopTriggerKind.InputTripleSpace : DesktopTriggerKind.InputHotkey;
+            GuardEvaluation preEval = _foregroundGuard.Evaluate(trigKind, false);
+            if (!preEval.Allowed)
+            {
+                return;
+            }
+
             if (_inputQuickCts != null)
             {
                 try { _inputQuickCts.Cancel(); _inputQuickCts.Dispose(); } catch { }
             }
+
+            _inputCancelNotified = false;
+            PhysicalPoint initialAnchor = InputQuickTranslator.ResolveInputStatusAnchorPoint(preEval.Foreground);
+            _activeInputPillAnchor = initialAnchor;
+            EnsureInputStatusPill().ShowTranslating(initialAnchor, "正在译写… · Esc 取消");
+
             var cts = new CancellationTokenSource();
             _inputQuickCts = cts;
             Task.Run(async delegate
             {
-                await _inputTranslator.TranslateFocusedInputAsync(byTripleSpace, cts.Token).ConfigureAwait(false);
+                InputQuickTranslateResultDto res = await _inputTranslator.TranslateFocusedInputAsync(byTripleSpace, cts.Token).ConfigureAwait(false);
+                InputTranslateTelemetrySnapshot tel = _inputTranslator.LastTelemetry;
+                string stage = tel != null ? (tel.Stage ?? "") : "";
+
+                PostUi(delegate
+                {
+                    if (_shuttingDown) return;
+                    if (res != null && res.Ok)
+                    {
+                        EnsureInputStatusPill().ShowSuccess(_activeInputPillAnchor, "已译写 · Ctrl+Z 撤回", 1300);
+                        return;
+                    }
+
+                    if (_inputCancelNotified || stage == "cancelled-by-user" || stage == "user-activity-aborted")
+                    {
+                        EnsureInputStatusPill().ShowFailure(_activeInputPillAnchor, "译写已取消", 900);
+                        return;
+                    }
+
+                    if (stage == "focus-changed-during-translate" ||
+                        stage == "control-bounds-changed-aborted" ||
+                        stage == "paste-modifiers-or-focus-aborted")
+                    {
+                        EnsureInputStatusPill().ShowFailure(_activeInputPillAnchor, res != null && !string.IsNullOrWhiteSpace(res.ErrorMessage) ? res.ErrorMessage : "焦点已切换，已取消替换", 1600);
+                        return;
+                    }
+
+                    if (stage == "translation-failed" || stage == "clipboard-busy-paste" || stage == "ephemeral-write-failed")
+                    {
+                        string errMsg = (res != null && !string.IsNullOrWhiteSpace(res.ErrorMessage)) ? res.ErrorMessage.Trim() : "请求失败";
+                        if (errMsg.Length > 42) errMsg = errMsg.Substring(0, 42) + "…";
+                        EnsureInputStatusPill().ShowFailure(_activeInputPillAnchor, "译写失败：" + errMsg, 2200);
+                        return;
+                    }
+
+                    // Silent Phase A guard skip (empty box, no trailing spaces, IDE multi-line code buffer, non-editable viewer)
+                    EnsureInputStatusPill().HidePill();
+                });
             });
         }
 
@@ -1199,7 +1297,8 @@ namespace MarginDesktop.App
 
                 if (ocr.Ok && !ocr.IsEmpty)
                 {
-                    string ocrBadge = string.Format(CultureInfo.InvariantCulture, "OCR · {0}ms", ocr.ElapsedMs);
+                    string ocrEngineLabel = string.Equals(ocr.LanguageTag, "pp-ocrv6", StringComparison.OrdinalIgnoreCase) ? "PP-OCRv6" : "OCR";
+                    string ocrBadge = string.Format(CultureInfo.InvariantCulture, "{0} · {1}ms", ocrEngineLabel, ocr.ElapsedMs);
                     PostUi(delegate
                     {
                         if (card.ActiveRunId != runId) return;
@@ -1368,7 +1467,8 @@ namespace MarginDesktop.App
                     OcrRecognitionResultDto ocr = await _ocrService.RecognizePngAsync(e.ImagePng, s.SourceLang ?? "auto", CancellationToken.None).ConfigureAwait(false);
                     if (ocr.Ok && !ocr.IsEmpty)
                     {
-                        string badge = string.Format(CultureInfo.InvariantCulture, "OCR · {0}ms", ocr.ElapsedMs);
+                        string ocrEngineLabel = string.Equals(ocr.LanguageTag, "pp-ocrv6", StringComparison.OrdinalIgnoreCase) ? "PP-OCRv6" : "OCR";
+                        string badge = string.Format(CultureInfo.InvariantCulture, "{0} · {1}ms", ocrEngineLabel, ocr.ElapsedMs);
                         PostUi(delegate
                         {
                             quick.UpdateOcrExtractedText(runId, ocr.Text, badge);
@@ -2172,6 +2272,10 @@ namespace MarginDesktop.App
             {
                 try { _winshunBridge.Dispose(); } catch { }
             }
+            if (_inputStatusPill != null)
+            {
+                try { _inputStatusPill.Dispose(); } catch { }
+            }
             if (_hookService != null)
             {
                 try { _hookService.Dispose(); } catch { }
@@ -2195,6 +2299,10 @@ namespace MarginDesktop.App
             if (_coordinator != null)
             {
                 try { _coordinator.Dispose(); } catch { }
+            }
+            if (_ocrService != null)
+            {
+                try { _ocrService.Dispose(); } catch { }
             }
 
             _app.Shutdown(0);

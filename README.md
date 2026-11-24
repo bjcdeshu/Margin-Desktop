@@ -22,10 +22,10 @@
    - **浏览器前台自动礼让（默认开启）**：当 `Chrome` / `Edge` / `Brave` / `Vivaldi` / `Arc` / `Firefox` 处于前台时，自动静默让出被动划词浮条、`Alt+D`、`Alt+I` 与三击空格，交由浏览器内的 **Margin 扩展** 原生接管网页 DOM；而 `Alt+S` 屏幕框选直译与 `Ctrl+Alt+T` 快捷窗在任何场景下始终可用（轻松攻克网页 Canvas、视频画面与图片文字）。
 
 4. **全场景桌面翻译工作流**
-   - **`Alt+S` 屏幕框选直译 + `视觉精翻`**：纯内存冻结截屏（**零剪贴板污染**）→ 松开鼠标零点击直译 → 调用 Win11 本地离线 `OcrEngine`（`<80ms`）识别并流式译入右侧/下方不遮挡选区的 **Quiet Paper** 纸感卡片；遇到公式、图表或复杂排版，点击卡片上的 **「视觉精翻」** 即可对同一内存截图调用多模态视觉大模型深度重译。
+   - **`Alt+S` 屏幕框选直译 + `PP-OCRv6` 高精度引擎 + `视觉精翻`**：纯内存冻结截屏（**零剪贴板污染**）→ 松开鼠标零点击直译 → 优先挂载本机 `Win顺` 的 **`PP-OCRv6` (`onnxruntime.dll` + `PP-OCRv6_det/rec_tiny.onnx`)** 高精度离线识别引擎（精准应对中英数混排与深色 UI，未安装时自动回退 Win11 `Windows.Media.Ocr`），流式译入右侧/下方不遮挡选区的 **Quiet Paper** 纸感卡片；遇到公式、图表或复杂排版，点击卡片上的 **「视觉精翻」** 即可对同一内存截图调用多模态视觉大模型深度重译。
    - **鼠标划词浮条 & `Alt+D` 划词直译**：无焦点抢占（`WS_EX_NOACTIVATE`）纸感浮条，一键触发 **翻译 / 解释 / 总结**；支持卡片内 **「+ 存术语」**（含 `v: ""` 保留英文原词不翻译）。
    - **`Ctrl+Alt+T` 快捷翻译窗**：支持双栏对照输入，打开时若检测到新复制的剪贴板文本或剪贴板图片（自动展示缩略图），即刻自动识别并开始翻译。
-   - **连按三次空格 / `Alt+I` 输入框原位译写**：在微信、飞书、Telegram、Discord、邮件与记事本中输完中文连按三次空格，自动检测语向并采用剪贴板快照保护的 `Ctrl+A → Ctrl+V` 事务替换为地道英文（自动恢复用户原剪贴板，且支持 **`Ctrl+Z` 一键撤销回中文原稿**）；在终端、IDE、密码管理器、密码框与全屏游戏中自动安全禁用。
+   - **连按三次空格 / `Alt+I` 输入框原位译写 + 微型状态胶囊**：在微信 4.2、Antigravity / Cursor / VS Code 对话框、飞书、Telegram、Discord、邮件与记事本中输完草稿连按三次空格，即刻弹出无焦点抢占的 **Quiet Paper 微型状态胶囊**（`正在译写… · Esc 取消` → `已译写 · Ctrl+Z 撤回`），对推理模型（如 `gpt-6-luna`）自动下发 `reasoning_effort: "low"` 极速策略，采用 `280ms` 异步粘贴驻留保护的 `Ctrl+A → Ctrl+V` 事务替换并恢复原剪贴板（支持 `Esc` 或鼠标点击即刻取消防串窗，在终端、IDE 多行代码缓冲区、密码管理器、密码框与全屏游戏中自动安全避让）。
 
 5. **本机安全与自愈可靠性**
    - **Windows DPAPI 本机密钥加密**：所有导入或新增的 API Key、敏感请求头及私有 DeepLX Token URL 均经 `ProtectedData.Protect(..., DataProtectionScope.CurrentUser)`（`dpapi:v1:`）加密后写入 `%APPDATA%\MarginDesktop\settings.json`，**磁盘零明文密钥**。
@@ -45,11 +45,11 @@ Margin-Desktop/
 ├── scripts/
 │   ├── build.ps1            # 零外部依赖原生编译脚本 (生成 dist/MarginDesktop.exe)
 │   ├── package-winshun.ps1  # 打包 .wsplugin 并支持 -Install 一键部署至 Win顺插件目录
-│   └── verify.ps1           # 全量自动化 12 组单元/集成测试、UI 渲染与常驻内存验收脚本
+│   └── verify.ps1           # 全量自动化 13 组单元/集成测试、UI 渲染与常驻内存验收脚本
 ├── src/
 │   ├── Contracts/           # 跨模块契约接口与 DTO (MarginDesktop.Contracts)
 │   ├── Core/                # Margin v2/v1 导入、DPAPI 存储、4 协议引擎、术语保护与缓存
-│   ├── System/              # 240Hz 低延迟钩子、前台礼让守卫、Win11 离线 OCR 与剪贴板事务
+│   ├── System/              # 240Hz 低延迟钩子、前台礼让守卫、PP-OCRv6/Win11 OCR 与剪贴板事务
 │   ├── UI/                  # Quiet Paper 原生 WPF 纸感界面体系（浅色/深色/跟随系统）
 │   └── App/                 # 双模宿主入口 (独立托盘 + WinShunPluginBridge JSON-RPC 2.0)
 └── tests/                   # 独立自包含测试套件 (编译为 dist/MarginDesktopTests.exe)

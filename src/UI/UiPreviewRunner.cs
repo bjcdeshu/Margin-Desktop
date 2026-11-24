@@ -76,6 +76,14 @@ namespace MarginDesktop.UI {
           created.Add(CaptureWindowOffscreen(toolbar.Window, Path.Combine(fullDir, "selection-toolbar-" + suffix + ".png"), dark));
           ForceClose(toolbar.Window);
 
+          // 3b. InputStatusPillWindow (non-activating input quick-translate micro-pill)
+          if (!dark) {
+            var pill = new InputStatusPillWindow();
+            pill.SetStateForPreview("正在译写… · Esc 取消");
+            created.Add(CaptureWindowOffscreen(pill.Window, Path.Combine(fullDir, "input-status-pill-light.png"), dark));
+            pill.Dispose();
+          }
+
           // 4. SettingsWindow (Margin Studio — Import Summary tab)
           var settings = new SettingsWindow(null);
           settings.Window.ShowInTaskbar = false;

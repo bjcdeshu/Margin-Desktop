@@ -69,17 +69,9 @@ Write-Host ("[package] OK -> {0} ({1:N1} KB)" -f $ArchivePath, ($PkgInfo.Length 
 Write-Host ("[package] Staged folder -> {0}" -f $StageDir) -ForegroundColor Green
 
 if ($Install) {
-    # Stop any running standalone MarginDesktop instance cleanly before updating plugin binary
-    $RunningProcs = @(Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue)
-    if ($RunningProcs.Count -gt 0) {
-        Write-Host "[install] Requesting clean shutdown of running MarginDesktop instance(s)..." -ForegroundColor Yellow
-        try {
-            Start-Process -FilePath $MainExe -ArgumentList @("--quit") -Wait -WindowStyle Hidden | Out-Null
-        }
-        catch {
-        }
-        Start-Sleep -Milliseconds 600
-    }
+    $WinShunPluginsRoot = Join-Path $env:LOCALAPPDATA "WinShun\plugins"
+    $TargetDir = Join-Path $WinShunPluginsRoot $PluginId
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
     # Clean up any temporary scheduled task if one ever existed
     $LeftoverTasks = @(Get-ScheduledTask -TaskName "MarginDesktop*" -ErrorAction SilentlyContinue)
@@ -87,12 +79,34 @@ if ($Install) {
         Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
 
-    $WinShunPluginsRoot = Join-Path $env:LOCALAPPDATA "WinShun\plugins"
-    $TargetDir = Join-Path $WinShunPluginsRoot $PluginId
-    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    # Stop any running MarginDesktop instance cleanly and wait for exit, then write MarginDesktop.exe FIRST
+    # (before WinShun's 300ms directory ChangeWatcher respawns the eager resident plugin!)
+    $RunningProcs = @(Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue)
+    if ($RunningProcs.Count -gt 0) {
+        Write-Host "[install] Stopping running MarginDesktop instance(s) for hot-update..." -ForegroundColor Yellow
+        try {
+            Start-Process -FilePath $MainExe -ArgumentList @("--quit") -Wait -WindowStyle Hidden | Out-Null
+        }
+        catch {
+        }
+        $WaitSw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($WaitSw.ElapsedMilliseconds -lt 2500) {
+            if (@(Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue).Count -eq 0) {
+                break
+            }
+            Start-Sleep -Milliseconds 60
+        }
+        Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 80
+    }
 
-    Get-ChildItem -Path $StageDir -File | ForEach-Object {
-        Copy-Item -Path $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force
+    # Copy executable FIRST while unlocked, and plugin.json LAST to trigger WinShun's 300ms ChangeWatcher reload cleanly!
+    $OrderedFiles = @("MarginDesktop.exe", "MarginDesktop.exe.config", "icon.png", "icon.dark.png", "README.md", "plugin.json")
+    foreach ($fileName in $OrderedFiles) {
+        $srcFile = Join-Path $StageDir $fileName
+        if (Test-Path $srcFile) {
+            Copy-Item -Path $srcFile -Destination (Join-Path $TargetDir $fileName) -Force
+        }
     }
 
     Write-Host ("[install] Installed {0} v{1} -> {2}" -f $PluginId, $PluginVer, $TargetDir) -ForegroundColor Green

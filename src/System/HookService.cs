@@ -24,6 +24,7 @@ namespace MarginDesktop.WinSystem
         private const int WM_MBUTTONDOWN = 0x0207;
 
         private const int VK_SPACE = 0x20;
+        private const int VK_ESCAPE = 0x1B;
         private const int VK_SHIFT = 0x10;
         private const int VK_CONTROL = 0x11;
         private const int VK_CAPITAL = 0x14;
@@ -157,15 +158,22 @@ namespace MarginDesktop.WinSystem
         private int _firstSpaceTick;
         private int _lastSpaceTick;
         private int _tripleSpaceTriggerCount;
+        private int _physicalActivitySeq;
 
         public int TripleSpaceTriggerCount
         {
             get { return Volatile.Read(ref _tripleSpaceTriggerCount); }
         }
 
+        public int PhysicalActivitySequence
+        {
+            get { return Volatile.Read(ref _physicalActivitySeq); }
+        }
+
         public event EventHandler<MouseSelectionCompletedEventArgs> MouseSelectionCompleted;
         public event EventHandler<PointerDownOutsideEventArgs> PointerPressed;
         public event EventHandler TripleSpaceTriggered;
+        public event EventHandler EscapePressed;
 
         public HookService()
         {
@@ -327,6 +335,7 @@ namespace MarginDesktop.WinSystem
                         int flags = Marshal.ReadInt32(lParam, 12);
                         if ((flags & LLMHF_INJECTED) == 0 && Volatile.Read(ref _syntheticScopeDepth) == 0)
                         {
+                            Interlocked.Increment(ref _physicalActivitySeq);
                             int x = Marshal.ReadInt32(lParam, 0);
                             int y = Marshal.ReadInt32(lParam, 4);
                             if (msg == WM_LBUTTONDOWN)
@@ -402,7 +411,7 @@ namespace MarginDesktop.WinSystem
         // ignores Chinese IME composition VKs (VK_PROCESSKEY / VK_PACKET / VK_IME_*), and never swallows keys!
         private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && _tripleSpaceHookEnabled)
+            if (nCode >= 0)
             {
                 int flags = Marshal.ReadInt32(lParam, 8);
                 if ((flags & LLKHF_INJECTED) == 0 && Volatile.Read(ref _syntheticScopeDepth) == 0)
@@ -410,7 +419,27 @@ namespace MarginDesktop.WinSystem
                     int msg = wParam.ToInt32();
                     int vk = Marshal.ReadInt32(lParam, 0);
                     int tick = Marshal.ReadInt32(lParam, 12);
-                    ProcessPhysicalKeyForTripleSpace(msg, vk, tick);
+
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                    {
+                        if (vk == VK_ESCAPE)
+                        {
+                            Interlocked.Increment(ref _physicalActivitySeq);
+                            if (EscapePressed != null)
+                            {
+                                ThreadPool.UnsafeQueueUserWorkItem(DispatchEscapePressedCallback, this);
+                            }
+                        }
+                        else if (vk != VK_SPACE && !IsNonResettingModifierOrImeKey(vk))
+                        {
+                            Interlocked.Increment(ref _physicalActivitySeq);
+                        }
+                    }
+
+                    if (_tripleSpaceHookEnabled)
+                    {
+                        ProcessPhysicalKeyForTripleSpace(msg, vk, tick);
+                    }
                 }
             }
             return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
@@ -418,8 +447,36 @@ namespace MarginDesktop.WinSystem
 
         public void SimulatePhysicalKeyForTesting(int msg, int vk, int tick)
         {
-            if (!_tripleSpaceHookEnabled) return;
-            ProcessPhysicalKeyForTripleSpace(msg, vk, tick);
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+            {
+                if (vk == VK_ESCAPE)
+                {
+                    Interlocked.Increment(ref _physicalActivitySeq);
+                    if (EscapePressed != null)
+                    {
+                        DispatchEscapePressedCallback(this);
+                    }
+                }
+                else if (vk != VK_SPACE && !IsNonResettingModifierOrImeKey(vk))
+                {
+                    Interlocked.Increment(ref _physicalActivitySeq);
+                }
+            }
+            if (_tripleSpaceHookEnabled)
+            {
+                ProcessPhysicalKeyForTripleSpace(msg, vk, tick);
+            }
+        }
+
+        public void SimulateMouseDownForTesting(int x, int y)
+        {
+            _spaceCount = 0;
+            _spaceKeyDownArmed = false;
+            Interlocked.Increment(ref _physicalActivitySeq);
+            if (PointerPressed != null)
+            {
+                DispatchPointerDownCallback(new PointerDownWorkItem { Owner = this, Point = new PhysicalPoint(x, y) });
+            }
         }
 
         private void ProcessPhysicalKeyForTripleSpace(int msg, int vk, int tick)
@@ -530,6 +587,16 @@ namespace MarginDesktop.WinSystem
         {
             var owner = (HookService)state;
             var handler = owner.TripleSpaceTriggered;
+            if (handler != null)
+            {
+                try { handler(owner, EventArgs.Empty); } catch { }
+            }
+        }
+
+        private static void DispatchEscapePressedCallback(object state)
+        {
+            var owner = (HookService)state;
+            var handler = owner.EscapePressed;
             if (handler != null)
             {
                 try { handler(owner, EventArgs.Empty); } catch { }

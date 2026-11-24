@@ -146,14 +146,18 @@ namespace MarginDesktop.WinSystem
             if (fg == null) return false;
             return IsTerminalProcess(fg.ProcessName) ||
                    IsTerminalWindowClass(fg.WindowClassName) ||
-                   IsIdeOrCodeEditorProcess(fg.ProcessName) ||
                    IsPasswordManagerProcess(fg.ProcessName);
+        }
+
+        public static bool IsIdeOrCodeEditorProcessStatic(string processName)
+        {
+            string stem = NormalizeProcessStem(processName);
+            return stem.Length > 0 && DefaultIdes.Contains(stem);
         }
 
         public bool IsIdeOrCodeEditorProcess(string processName)
         {
-            string stem = NormalizeProcessStem(processName);
-            return stem.Length > 0 && DefaultIdes.Contains(stem);
+            return IsIdeOrCodeEditorProcessStatic(processName);
         }
 
         public bool IsPasswordManagerProcess(string processName)
@@ -165,7 +169,7 @@ namespace MarginDesktop.WinSystem
 
         public bool IsTripleSpaceBlacklistedProcess(string processName)
         {
-            if (IsTerminalProcess(processName) || IsIdeOrCodeEditorProcess(processName) || IsPasswordManagerProcess(processName))
+            if (IsTerminalProcess(processName) || IsPasswordManagerProcess(processName))
             {
                 return true;
             }
@@ -330,7 +334,7 @@ namespace MarginDesktop.WinSystem
                 {
                     if (stem.Length > 0 && NormalizeProcessStem(settings.Boundaries.CustomBlockedProcesses[i]) == stem)
                     {
-                        if (trigger == DesktopTriggerKind.InputTripleSpace || trigger == DesktopTriggerKind.SelectionToolbar)
+                        if (trigger == DesktopTriggerKind.InputTripleSpace || trigger == DesktopTriggerKind.InputHotkey)
                         {
                             return GuardEvaluation.Suppress(GuardSuppressionReason.UserCustomBlacklist, fg);
                         }
@@ -338,16 +342,13 @@ namespace MarginDesktop.WinSystem
                 }
             }
 
-            // 5. Terminal & IDE Safety Blacklist (blocks Triple-Space AND synthetic Alt+I input chords in terminals/IDEs)
+            // 5. Terminal Safety Blacklist (blocks Triple-Space AND synthetic Alt+I input chords in terminals;
+            //    IDEs such as Antigravity / VS Code / Cursor are unlocked and guarded by InputQuickTranslator's smart code-buffer & integrated-terminal filter!)
             if ((trigger == DesktopTriggerKind.InputTripleSpace && safetyBlacklist) || trigger == DesktopTriggerKind.InputHotkey)
             {
                 if (IsTerminalProcess(fg.ProcessName) || IsTerminalWindowClass(fg.WindowClassName))
                 {
                     return GuardEvaluation.Suppress(GuardSuppressionReason.TerminalBlacklisted, fg);
-                }
-                if (safetyBlacklist && IsIdeOrCodeEditorProcess(fg.ProcessName))
-                {
-                    return GuardEvaluation.Suppress(GuardSuppressionReason.IdeOrCodeEditorBlacklisted, fg);
                 }
             }
 

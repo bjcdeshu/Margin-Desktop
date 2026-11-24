@@ -48,10 +48,12 @@ namespace MarginDesktop.WinSystem
         }
     }
 
-    public sealed class ScreenCaptureOcrService : IScreenCaptureOcrService
+    public sealed class ScreenCaptureOcrService : IScreenCaptureOcrService, IDisposable
     {
         private const uint MONITORINFOF_PRIMARY = 1;
         private const int MDT_EFFECTIVE_DPI = 0;
+
+        private readonly PaddleOcrEngine _paddleOcr = new PaddleOcrEngine();
 
         private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref NativeRect lprcMonitor, IntPtr dwData);
 
@@ -162,6 +164,10 @@ namespace MarginDesktop.WinSystem
         public IList<string> GetAvailableOcrLanguages()
         {
             var tags = new List<string>();
+            if (_paddleOcr.IsAvailable)
+            {
+                tags.Add("pp-ocrv6");
+            }
             try
             {
                 var langs = OcrEngine.AvailableRecognizerLanguages;
@@ -194,6 +200,31 @@ namespace MarginDesktop.WinSystem
                     ElapsedMs = 0,
                     ErrorMessage = "Empty image buffer."
                 };
+            }
+
+            OcrRecognitionResultDto ppResult = null;
+            if (!string.Equals(preferredLanguageOrAuto, "winrt-only", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    ppResult = await Task.Run(delegate
+                    {
+                        return _paddleOcr.TryRecognizePng(pngBytes, cancellationToken);
+                    }, cancellationToken).ConfigureAwait(false);
+
+                    if (ppResult != null && ppResult.Ok && !ppResult.IsEmpty)
+                    {
+                        return ppResult;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    ppResult = null;
+                }
             }
 
             OcrRecognitionResultDto result = null;
@@ -321,6 +352,10 @@ namespace MarginDesktop.WinSystem
 
             if (caughtError != null)
             {
+                if (ppResult != null && ppResult.Ok)
+                {
+                    return ppResult;
+                }
                 sw.Stop();
                 return new OcrRecognitionResultDto
                 {
@@ -331,7 +366,17 @@ namespace MarginDesktop.WinSystem
                 };
             }
 
+            if ((result == null || result.IsEmpty) && ppResult != null && ppResult.Ok)
+            {
+                return ppResult;
+            }
+
             return result;
+        }
+
+        public void Dispose()
+        {
+            _paddleOcr.Dispose();
         }
 
         private static bool IsAutoLanguage(string lang)

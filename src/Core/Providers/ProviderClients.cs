@@ -180,12 +180,42 @@ namespace MarginDesktop.Core
             string mode = thinking.Mode ?? "provider-default";
             string mTrim = (model ?? "").Trim();
 
+            bool isZhipu = (provider != null && string.Equals(provider.Preset, "zhipu", StringComparison.OrdinalIgnoreCase)) ||
+                           mTrim.StartsWith("glm-", StringComparison.OrdinalIgnoreCase);
+            bool isOpenAiReasoning = Regex.IsMatch(mTrim, @"^(?:o[1-9]|gpt-(?:[5-9]|\d{2,}))(?:[-._]|$)", RegexOptions.IgnoreCase);
+            bool isQwen = Regex.IsMatch(mTrim, @"\b(?:qwen|qwq)", RegexOptions.IgnoreCase);
+
+            // Fast interactive path for Input Quick-Translate (Triple-Space & Alt+I):
+            // Always prefer minimal reasoning ("low" / disabled) so reasoning models like gpt-6-luna respond in ~1s instead of ~5s!
+            // Layer 4b in TranslationCoordinator automatically strips & caches if an upstream gateway rejects reasoning_effort.
+            if (string.Equals(scene, "input", StringComparison.OrdinalIgnoreCase))
+            {
+                if (isZhipu)
+                {
+                    var t = new Dictionary<string, object>(StringComparer.Ordinal);
+                    t["type"] = "disabled";
+                    body["thinking"] = t;
+                }
+                else if (TemperatureGuard.IsOpenAiLightReasoningModel(mTrim) || isOpenAiReasoning)
+                {
+                    if (!omitReasoningEffort)
+                    {
+                        body["reasoning_effort"] = "low";
+                        sentReasoningEffort = true;
+                    }
+                }
+                else if (isQwen)
+                {
+                    body["enable_thinking"] = false;
+                }
+                return;
+            }
+
             if (string.Equals(mode, "provider-default", StringComparison.OrdinalIgnoreCase))
             {
                 if (!omitReasoningEffort &&
                     (string.Equals(scene, "hover", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(scene, "selection", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(scene, "input", StringComparison.OrdinalIgnoreCase)) &&
+                     string.Equals(scene, "selection", StringComparison.OrdinalIgnoreCase)) &&
                     TemperatureGuard.IsOpenAiLightReasoningModel(mTrim))
                 {
                     body["reasoning_effort"] = "low";
@@ -193,11 +223,6 @@ namespace MarginDesktop.Core
                 }
                 return;
             }
-
-            bool isZhipu = (provider != null && string.Equals(provider.Preset, "zhipu", StringComparison.OrdinalIgnoreCase)) ||
-                           mTrim.StartsWith("glm-", StringComparison.OrdinalIgnoreCase);
-            bool isOpenAiReasoning = Regex.IsMatch(mTrim, @"^(?:o[1-9]|gpt-(?:[5-9]|\d{2,}))(?:[-._]|$)", RegexOptions.IgnoreCase);
-            bool isQwen = Regex.IsMatch(mTrim, @"\b(?:qwen|qwq)", RegexOptions.IgnoreCase);
 
             if (string.Equals(mode, "disabled", StringComparison.OrdinalIgnoreCase))
             {
@@ -460,12 +485,14 @@ namespace MarginDesktop.Core
             string userPrompt,
             string imageDataUrl,
             double? effectiveTemperature,
-            bool stream)
+            bool stream,
+            string scene = null)
         {
             var thinking = provider != null && provider.ThinkingPolicy != null
                 ? provider.ThinkingPolicy
                 : new ThinkingPolicyData();
-            bool thinkingEnabled = string.Equals(thinking.Mode, "enabled", StringComparison.OrdinalIgnoreCase);
+            bool isInputScene = string.Equals(scene, "input", StringComparison.OrdinalIgnoreCase);
+            bool thinkingEnabled = !isInputScene && string.Equals(thinking.Mode, "enabled", StringComparison.OrdinalIgnoreCase);
             int budget = (thinkingEnabled && thinking.BudgetTokens.HasValue && thinking.BudgetTokens.Value > 0)
                 ? thinking.BudgetTokens.Value
                 : 2048;
@@ -541,7 +568,7 @@ namespace MarginDesktop.Core
             HttpClient client = customClient ?? SharedHttpClient;
             string model = !string.IsNullOrWhiteSpace(p.ModelOverride) ? p.ModelOverride : p.Provider.Model;
             var body = BuildAnthropicRequestBody(
-                p.Provider, model, p.SystemPrompt, p.UserPrompt, p.ImageDataUrl, p.EffectiveTemperature, p.Stream);
+                p.Provider, model, p.SystemPrompt, p.UserPrompt, p.ImageDataUrl, p.EffectiveTemperature, p.Stream, p.Scene);
 
             string jsonPayload = JsonHelper.SerializeCompact(body);
 
