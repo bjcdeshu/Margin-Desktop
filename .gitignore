@@ -1,0 +1,27 @@
+# Compiled binaries & build staging
+dist/
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.exe.config
+
+# Local state, caches, secrets & diagnostics (NEVER commit!)
+.local/
+settings.json
+settings*.json
+*.bak
+*-cache.json
+runtime-status.json
+window-state.json
+*.tmp*
+*.log
+
+# IDE & OS artifacts
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
