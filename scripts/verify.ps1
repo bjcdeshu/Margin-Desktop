@@ -22,7 +22,7 @@ if ($EmbeddedAsmName -ne "MarginDesktop") {
 }
 Write-Host "[PASS] Verified embedded PE AssemblyName = $EmbeddedAsmName" -ForegroundColor Green
 
-Write-Host "`n==> [2/4] Running MarginDesktopTests.exe (11 deterministic unit & integration suites)..." -ForegroundColor Cyan
+Write-Host "`n==> [2/4] Running MarginDesktopTests.exe (12 deterministic unit & integration suites)..." -ForegroundColor Cyan
 & $TestsExe
 if ($LASTEXITCODE -ne 0) {
     throw "MarginDesktopTests.exe failed with exit code $LASTEXITCODE"

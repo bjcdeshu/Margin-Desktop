@@ -44,11 +44,20 @@ namespace MarginDesktop.App
                 return RunDemoScreenshotsMode(demoDir);
             }
 
+            // 1b. Export Crisp PNG Brand Icons for WinShun Plugin Packaging: --export-plugin-icons <dir>
+            string iconOutDir = FindOptionValue(args, "--export-plugin-icons");
+            if (iconOutDir != null)
+            {
+                return RunExportPluginIconsMode(iconOutDir);
+            }
+
             // 2. Standalone In-Process Self-Test: --self-test
             if (HasFlag(args, "--self-test"))
             {
                 return RunCliSelfTestMode();
             }
+
+            bool winshunMode = ShouldEnableWinShunMode(args);
 
             // 3. Single-Instance Mutex & NamedPipe IPC (scoped per DataDirectory so isolated test dirs never collide with live user instance!)
             string dataDir = SettingsStore.ResolveDataDirectory();
@@ -56,48 +65,99 @@ namespace MarginDesktop.App
             string mutexName = @"Local\MarginDesktop.Instance." + instanceHash;
             string pipeName = "MarginDesktop.Pipe." + instanceHash;
 
-            string cliPipeCommand = ResolvePipeCommandFromArgs(args);
+            string cliPipeCommand = winshunMode ? null : ResolvePipeCommandFromArgs(args);
 
             bool createdNew = false;
+            bool ownsMutex = false;
             Mutex instanceMutex = null;
             try
             {
                 instanceMutex = new Mutex(true, mutexName, out createdNew);
+                ownsMutex = createdNew;
             }
             catch
             {
                 createdNew = false;
+                ownsMutex = false;
             }
 
             if (!createdNew)
             {
-                string cmdToSend = cliPipeCommand ?? CliPipeCommands.Quick;
-                bool delivered = TrySendPipeCommand(pipeName, cmdToSend, 1500);
-                if (instanceMutex != null)
+                if (winshunMode)
                 {
-                    try { instanceMutex.Dispose(); } catch { }
+                    // Hand off cleanly from any running standalone tray instance so WinShun owns the single resident host!
+                    TrySendPipeCommand(pipeName, CliPipeCommands.Quit, 1200);
+                    if (instanceMutex != null)
+                    {
+                        try
+                        {
+                            ownsMutex = instanceMutex.WaitOne(2500);
+                        }
+                        catch (AbandonedMutexException)
+                        {
+                            ownsMutex = true;
+                        }
+                        catch
+                        {
+                            ownsMutex = false;
+                        }
+                    }
                 }
-                return (delivered || cmdToSend == CliPipeCommands.Quit) ? 0 : 1;
+                else
+                {
+                    string cmdToSend = cliPipeCommand ?? CliPipeCommands.Quick;
+                    bool delivered = TrySendPipeCommand(pipeName, cmdToSend, 1500);
+                    if (instanceMutex != null)
+                    {
+                        try { instanceMutex.Dispose(); } catch { }
+                    }
+                    return (delivered || cmdToSend == CliPipeCommands.Quit) ? 0 : 1;
+                }
             }
 
             // If --quit was invoked when no instance was running, exit cleanly without launching UI!
             if (cliPipeCommand == CliPipeCommands.Quit)
             {
-                try { instanceMutex.ReleaseMutex(); } catch { }
-                try { instanceMutex.Dispose(); } catch { }
+                if (ownsMutex && instanceMutex != null)
+                {
+                    try { instanceMutex.ReleaseMutex(); } catch { }
+                }
+                if (instanceMutex != null)
+                {
+                    try { instanceMutex.Dispose(); } catch { }
+                }
                 return 0;
+            }
+
+            Stream winshunIn = null;
+            Stream winshunOut = null;
+            if (winshunMode)
+            {
+                try
+                {
+                    winshunIn = Console.OpenStandardInput();
+                    winshunOut = Console.OpenStandardOutput();
+                    // Silence Console.Out so only WinShunPluginBridge writes newline-delimited JSON-RPC 2.0 on stdout!
+                    Console.SetOut(TextWriter.Null);
+                }
+                catch
+                {
+                }
             }
 
             try
             {
-                var coordinator = new MarginAppHost(dataDir, pipeName, cliPipeCommand);
+                var coordinator = new MarginAppHost(dataDir, pipeName, cliPipeCommand, winshunMode, winshunIn, winshunOut);
                 return coordinator.Run();
             }
             finally
             {
                 if (instanceMutex != null)
                 {
-                    try { instanceMutex.ReleaseMutex(); } catch { }
+                    if (ownsMutex)
+                    {
+                        try { instanceMutex.ReleaseMutex(); } catch { }
+                    }
                     try { instanceMutex.Dispose(); } catch { }
                 }
             }
@@ -247,6 +307,142 @@ namespace MarginDesktop.App
             }
         }
 
+        private static bool ShouldEnableWinShunMode(string[] args)
+        {
+            if (HasFlag(args, "--winshun"))
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WS_PLUGIN_DIR")))
+            {
+                return true;
+            }
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                if (!string.IsNullOrEmpty(baseDir) &&
+                    File.Exists(Path.Combine(baseDir, "plugin.json")) &&
+                    Console.IsInputRedirected)
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        private static int RunExportPluginIconsMode(string outDir)
+        {
+            EnsureUtf8StdOut();
+            try
+            {
+                if (string.IsNullOrWhiteSpace(outDir))
+                {
+                    throw new ArgumentException("Missing output directory for --export-plugin-icons.");
+                }
+                Directory.CreateDirectory(outDir);
+                string lightPath = Path.Combine(outDir, "icon.png");
+                string darkPath = Path.Combine(outDir, "icon.dark.png");
+                File.WriteAllBytes(lightPath, RenderPluginBrandIconPng(128, false));
+                File.WriteAllBytes(darkPath, RenderPluginBrandIconPng(128, true));
+                Console.Out.WriteLine(lightPath);
+                Console.Out.WriteLine(darkPath);
+                Console.Out.Flush();
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Export plugin icons failed: " + ex.Message);
+                return 1;
+            }
+        }
+
+        private static byte[] RenderPluginBrandIconPng(int size, bool darkVariant)
+        {
+            using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    g.Clear(Color.Transparent);
+
+                    float pad = Math.Max(2f, size * 0.055f);
+                    float w = size - pad * 2f;
+                    float h = size - pad * 2f;
+                    float r = Math.Max(4f, size * 0.21f);
+
+                    Color sheetFill = darkVariant ? Color.FromArgb(255, 0x22, 0x1F, 0x1B) : Color.FromArgb(255, 0xFF, 0xFE, 0xFA);
+                    Color sheetBorder = darkVariant ? Color.FromArgb(255, 0x48, 0x41, 0x38) : Color.FromArgb(255, 0xB8, 0xAC, 0x95);
+                    Color ruleColor = darkVariant ? Color.FromArgb(255, 0xDF, 0x6B, 0x42) : Color.FromArgb(255, 0xC8, 0x5A, 0x32);
+                    Color inkMain = darkVariant ? Color.FromArgb(255, 0xF2, 0xEC, 0xE1) : Color.FromArgb(255, 0x22, 0x1D, 0x17);
+                    Color inkSoft = darkVariant ? Color.FromArgb(255, 0xA4, 0x9B, 0x8C) : Color.FromArgb(255, 0x80, 0x76, 0x65);
+
+                    using (var sheetPath = CreateRoundedRectPath(pad, pad, w, h, r))
+                    {
+                        using (var fill = new SolidBrush(sheetFill))
+                        {
+                            g.FillPath(fill, sheetPath);
+                        }
+                        using (var pen = new Pen(sheetBorder, Math.Max(1.5f, size * 0.04f)))
+                        {
+                            g.DrawPath(pen, sheetPath);
+                        }
+                    }
+
+                    float ruleX = pad + w * 0.26f;
+                    float ruleW = Math.Max(3f, size * 0.105f);
+                    float ruleTop = pad + h * 0.16f;
+                    float ruleH = h * 0.68f;
+                    using (var ruleBrush = new SolidBrush(ruleColor))
+                    using (var rulePath = CreateRoundedRectPath(ruleX, ruleTop, ruleW, ruleH, ruleW * 0.45f))
+                    {
+                        g.FillPath(ruleBrush, rulePath);
+                    }
+
+                    float barX = ruleX + ruleW + Math.Max(3f, size * 0.10f);
+                    float barH = Math.Max(3f, size * 0.09f);
+                    float maxBarW = Math.Max(4f, (pad + w - Math.Max(4f, size * 0.14f)) - barX);
+
+                    using (var mainBrush = new SolidBrush(inkMain))
+                    using (var softBrush = new SolidBrush(inkSoft))
+                    using (var p1 = CreateRoundedRectPath(barX, pad + h * 0.27f, maxBarW, barH, barH * 0.45f))
+                    using (var p2 = CreateRoundedRectPath(barX, pad + h * 0.46f, maxBarW * 0.74f, barH, barH * 0.45f))
+                    using (var p3 = CreateRoundedRectPath(barX, pad + h * 0.65f, maxBarW * 0.88f, barH, barH * 0.45f))
+                    {
+                        g.FillPath(mainBrush, p1);
+                        g.FillPath(softBrush, p2);
+                        g.FillPath(mainBrush, p3);
+                    }
+                }
+
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static System.Drawing.Drawing2D.GraphicsPath CreateRoundedRectPath(float x, float y, float width, float height, float radius)
+        {
+            var path = new System.Drawing.Drawing2D.GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(width, height));
+            if (d <= 0.1f)
+            {
+                path.AddRectangle(new RectangleF(x, y, width, height));
+                return path;
+            }
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + width - d, y, d, d, 270, 90);
+            path.AddArc(x + width - d, y + height - d, d, d, 0, 90);
+            path.AddArc(x, y + height - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
         private static bool HasFlag(string[] args, string flag)
         {
             for (int i = 0; i < args.Length; i++)
@@ -322,7 +518,7 @@ namespace MarginDesktop.App
         }
     }
 
-    internal sealed class MarginAppHost
+    internal sealed class MarginAppHost : IWinShunHostActions
     {
         private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
         private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
@@ -360,6 +556,9 @@ namespace MarginDesktop.App
         private readonly string _dataDirectory;
         private readonly string _pipeName;
         private readonly string _startupCommand;
+        private readonly bool _winshunHosted;
+        private readonly Stream _winshunStdIn;
+        private readonly Stream _winshunStdOut;
 
         // Rooted WinEvent delegate so GC never collects it
         private readonly WinEventDelegate _winEventProc;
@@ -378,6 +577,7 @@ namespace MarginDesktop.App
         private WindowPreferences _windowPrefs;
         private ThemeWatcher _themeWatcher;
         private TrayController _tray;
+        private WinShunPluginBridge _winshunBridge;
 
         // Lazily instantiated UI surfaces for ~20-30MB cold resident memory!
         private SelectionToolbarWindow _toolbar;
@@ -401,6 +601,9 @@ namespace MarginDesktop.App
         private uint _lastSmartClipboardSeq;
         private bool _smartClipboardEnabled = true;
         private bool _selectionAutoToolbar = true;
+        private volatile bool _cachedHooksEnabled = true;
+        private volatile string _cachedRouteLabel = "Google Free · gtx";
+        private volatile string[] _cachedRegisteredHotkeys = new string[0];
         private HashSet<string> _glossaryKeysAtSettingsOpen;
         private Dictionary<string, object> _lastHotkeyStatusMap;
         private int _lastHotkeyConflictCount;
@@ -409,11 +612,20 @@ namespace MarginDesktop.App
         private readonly int _ownProcessId = System.Diagnostics.Process.GetCurrentProcess().Id;
         private bool _shuttingDown;
 
-        public MarginAppHost(string dataDirectory, string pipeName, string startupCommand)
+        public MarginAppHost(
+            string dataDirectory,
+            string pipeName,
+            string startupCommand,
+            bool winshunHosted,
+            Stream winshunStdIn,
+            Stream winshunStdOut)
         {
             _dataDirectory = dataDirectory;
             _pipeName = pipeName;
             _startupCommand = startupCommand;
+            _winshunHosted = winshunHosted;
+            _winshunStdIn = winshunStdIn;
+            _winshunStdOut = winshunStdOut;
             _winEventProc = OnForegroundWindowChanged;
         }
 
@@ -467,13 +679,16 @@ namespace MarginDesktop.App
                 },
                 PaperTheme.Apply);
 
-            _tray = new TrayController();
-            _tray.RegionTranslateRequested += delegate { BeginRegionCapture(); };
-            _tray.QuickTranslateRequested += delegate { OpenQuickTranslateWindow(); };
-            _tray.ShowLastResultRequested += delegate { EnsureResultCard().ShowExisting(); };
-            _tray.SettingsRequested += delegate { OpenSettingsWindow(); };
-            _tray.EnabledToggled += OnTrayEnabledToggled;
-            _tray.ExitRequested += delegate { ShutdownCleanly(); };
+            if (!_winshunHosted)
+            {
+                _tray = new TrayController();
+                _tray.RegionTranslateRequested += delegate { BeginRegionCapture(); };
+                _tray.QuickTranslateRequested += delegate { OpenQuickTranslateWindow(); };
+                _tray.ShowLastResultRequested += delegate { EnsureResultCard().ShowExisting(); };
+                _tray.SettingsRequested += delegate { OpenSettingsWindow(); };
+                _tray.EnabledToggled += OnTrayEnabledToggled;
+                _tray.ExitRequested += delegate { ShutdownCleanly(); };
+            }
 
             _hookService.MouseSelectionCompleted += OnMouseSelectionCompleted;
             _hookService.PointerPressed += OnGlobalPointerPressed;
@@ -482,6 +697,12 @@ namespace MarginDesktop.App
 
             _hookService.Start();
             ApplyRuntimeSettings(_settingsStore.GetSnapshot(), false);
+
+            if (_winshunHosted && _winshunStdIn != null && _winshunStdOut != null)
+            {
+                _winshunBridge = new WinShunPluginBridge(this, _winshunStdIn, _winshunStdOut, true);
+                _winshunBridge.Start();
+            }
 
             // Event-driven foreground watcher (0% idle CPU!) to suspend/resume Alt+D & Alt+I on browsers
             _winEventHook = SetWinEventHook(
@@ -549,6 +770,7 @@ namespace MarginDesktop.App
 
             _hookService.SelectionHookEnabled = globalSel;
             _hookService.TripleSpaceHookEnabled = tripleSpace;
+            _cachedHooksEnabled = globalSel || tripleSpace;
             if (s.Input != null && s.Input.TripleSpaceWindowMs >= 200)
             {
                 _hookService.TripleSpaceWindowMs = s.Input.TripleSpaceWindowMs;
@@ -570,24 +792,35 @@ namespace MarginDesktop.App
             string inpGesture = hk.InputTranslate ?? "Alt+I";
 
             bool okRegion = _hotkeyService.RegisterOrUpdate(HotkeySlot.RegionTranslate, regGesture, out errRegion);
-            if (!okRegion && notifyHotkeyConflicts && !string.IsNullOrEmpty(errRegion))
+            if (!okRegion && notifyHotkeyConflicts && !string.IsNullOrEmpty(errRegion) && _tray != null)
             {
                 _tray.ShowBalloon("Margin Desktop", errRegion);
             }
             bool okDirect = _hotkeyService.RegisterOrUpdate(HotkeySlot.DirectSelection, dirGesture, out errDirect);
-            if (!okDirect && notifyHotkeyConflicts && !string.IsNullOrEmpty(errDirect))
+            if (!okDirect && notifyHotkeyConflicts && !string.IsNullOrEmpty(errDirect) && _tray != null)
             {
                 _tray.ShowBalloon("Margin Desktop", errDirect);
             }
             bool okQuick = _hotkeyService.RegisterOrUpdate(HotkeySlot.QuickWindow, qckGesture, out errQuick);
-            if (!okQuick && notifyHotkeyConflicts && !string.IsNullOrEmpty(errQuick))
+            if (!okQuick && notifyHotkeyConflicts && !string.IsNullOrEmpty(errQuick) && _tray != null)
             {
                 _tray.ShowBalloon("Margin Desktop", errQuick);
             }
             bool okInput = _hotkeyService.RegisterOrUpdate(HotkeySlot.InputQuickTranslate, inpGesture, out errInput);
-            if (!okInput && notifyHotkeyConflicts && !string.IsNullOrEmpty(errInput))
+            if (!okInput && notifyHotkeyConflicts && !string.IsNullOrEmpty(errInput) && _tray != null)
             {
                 _tray.ShowBalloon("Margin Desktop", errInput);
+            }
+
+            var registeredList = new List<string>(4);
+            if (okRegion && !string.IsNullOrWhiteSpace(regGesture)) registeredList.Add(regGesture);
+            if (okDirect && !string.IsNullOrWhiteSpace(dirGesture)) registeredList.Add(dirGesture);
+            if (okQuick && !string.IsNullOrWhiteSpace(qckGesture)) registeredList.Add(qckGesture);
+            if (okInput && !string.IsNullOrWhiteSpace(inpGesture)) registeredList.Add(inpGesture);
+            _cachedRegisteredHotkeys = registeredList.ToArray();
+            if (_winshunBridge != null)
+            {
+                _winshunBridge.NotifyHotkeys(_cachedRegisteredHotkeys);
             }
 
             SyncBrowserHotkeyYieldState();
@@ -598,6 +831,7 @@ namespace MarginDesktop.App
             }
 
             string routeLabel = ResolveDefaultRouteLabel(s);
+            _cachedRouteLabel = routeLabel;
             if (_resultCard != null)
             {
                 _resultCard.ConfigureDefaults(s.TargetLang ?? "zh-CN", routeLabel, 14.5);
@@ -651,6 +885,8 @@ namespace MarginDesktop.App
                     Directory.CreateDirectory(_dataDirectory);
                     var status = new Dictionary<string, object>(StringComparer.Ordinal);
                     status["pid"] = _ownProcessId;
+                    status["hostMode"] = _winshunHosted ? "winshun" : "standalone";
+                    status["standaloneTrayVisible"] = _tray != null;
                     status["updatedAtUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                     status["hookServiceRunning"] = _hookService != null && _hookService.IsRunning;
                     status["selectionHookEnabled"] = _hookService != null && _hookService.SelectionHookEnabled;
@@ -1761,6 +1997,147 @@ namespace MarginDesktop.App
             }
         }
 
+        // =====================================================================
+        // IWinShunHostActions Implementation (Thread-Safe Marshal to WPF UI)
+        // =====================================================================
+
+        ITranslationEngine IWinShunHostActions.Engine
+        {
+            get { return _engine; }
+        }
+
+        DesktopSettingsData IWinShunHostActions.GetSettingsSnapshot()
+        {
+            return _settingsStore != null ? _settingsStore.GetSnapshot() : new DesktopSettingsData();
+        }
+
+        string IWinShunHostActions.GetActiveRouteLabel()
+        {
+            return _cachedRouteLabel ?? "Margin";
+        }
+
+        bool IWinShunHostActions.AreHooksEnabled()
+        {
+            return _cachedHooksEnabled;
+        }
+
+        IList<string> IWinShunHostActions.GetRegisteredHotkeys()
+        {
+            return _cachedRegisteredHotkeys ?? new string[0];
+        }
+
+        void IWinShunHostActions.OpenQuickTranslate(string prefillText)
+        {
+            PostUi(delegate
+            {
+                if (_shuttingDown) return;
+                if (!string.IsNullOrWhiteSpace(prefillText))
+                {
+                    HideToolbarIfVisible();
+                    DesktopSettingsData s = _settingsStore.GetSnapshot();
+                    QuickTranslateWindow quick = EnsureQuickWindow();
+                    quick.ConfigureDefaults(s.TargetLang ?? "zh-CN", ResolveDefaultRouteLabel(s), 14.5);
+                    quick.ShowWithSmartClipboard(prefillText.Trim(), null, 0, 0);
+                }
+                else
+                {
+                    OpenQuickTranslateWindow();
+                }
+            });
+        }
+
+        void IWinShunHostActions.OpenResultCardWithTranslation(string sourceText, string translatedText, string targetLang, string routeLabel)
+        {
+            PostUi(delegate
+            {
+                if (_shuttingDown) return;
+                HideToolbarIfVisible();
+                DesktopSettingsData s = _settingsStore.GetSnapshot();
+                string effLang = !string.IsNullOrWhiteSpace(targetLang) ? targetLang : (s.TargetLang ?? "zh-CN");
+                string effRoute = !string.IsNullOrWhiteSpace(routeLabel) ? routeLabel : ResolveDefaultRouteLabel(s);
+
+                UiNative.NativePoint pt;
+                if (!UiNative.GetCursorPos(out pt))
+                {
+                    pt.X = 520;
+                    pt.Y = 320;
+                }
+
+                string runId = Guid.NewGuid().ToString("N");
+                ResultCardWindow card = EnsureResultCard();
+                card.ConfigureDefaults(effLang, effRoute, 14.5);
+                card.BeginRunForPoint(runId, new PhysicalPoint(pt.X, pt.Y), sourceText ?? "", TranslationActionKind.Translate, effLang, "正在译写…");
+
+                if (!string.IsNullOrWhiteSpace(translatedText))
+                {
+                    card.CompleteRun(runId, translatedText, effRoute, "已完成");
+                }
+                else if (!string.IsNullOrWhiteSpace(sourceText))
+                {
+                    var req = new TranslationRequestDto
+                    {
+                        RequestId = runId,
+                        Scene = TranslationScene.Selection,
+                        Action = TranslationActionKind.Translate,
+                        SourceText = sourceText,
+                        SourceLang = "auto",
+                        TargetLang = effLang,
+                        PreferStream = true
+                    };
+                    StartEngineSessionForResultCard(req);
+                }
+            });
+        }
+
+        void IWinShunHostActions.ShowLastResultCard()
+        {
+            PostUi(delegate
+            {
+                if (_shuttingDown) return;
+                EnsureResultCard().ShowExisting();
+            });
+        }
+
+        void IWinShunHostActions.BeginRegionCapture()
+        {
+            PostUi(BeginRegionCapture);
+        }
+
+        void IWinShunHostActions.OpenSettingsStudio()
+        {
+            PostUi(OpenSettingsWindow);
+        }
+
+        bool IWinShunHostActions.SetGlobalHooksEnabled(bool enabled)
+        {
+            _cachedHooksEnabled = enabled;
+            PostUi(delegate
+            {
+                if (_shuttingDown) return;
+                OnTrayEnabledToggled(this, enabled);
+            });
+            return enabled;
+        }
+
+        void IWinShunHostActions.ApplyHostAppearance(string theme)
+        {
+            PostUi(delegate
+            {
+                if (_shuttingDown || _settingsStore == null) return;
+                DesktopSettingsData snap = _settingsStore.GetSnapshot();
+                string mode = snap.UiColorMode ?? "system";
+                if (string.Equals(mode, "system", StringComparison.OrdinalIgnoreCase))
+                {
+                    PaperTheme.Apply(string.Equals(theme, "dark", StringComparison.OrdinalIgnoreCase));
+                }
+            });
+        }
+
+        void IWinShunHostActions.RequestShutdown()
+        {
+            PostUi(ShutdownCleanly);
+        }
+
         private void ShutdownCleanly()
         {
             if (_shuttingDown) return;
@@ -1791,6 +2168,10 @@ namespace MarginDesktop.App
             }
             GC.KeepAlive(_winEventProc);
 
+            if (_winshunBridge != null)
+            {
+                try { _winshunBridge.Dispose(); } catch { }
+            }
             if (_hookService != null)
             {
                 try { _hookService.Dispose(); } catch { }

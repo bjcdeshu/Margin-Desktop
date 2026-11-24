@@ -6,6 +6,7 @@ obj/
 *.dll
 *.pdb
 *.exe.config
+*.wsplugin
 
 # Local state, caches, secrets & diagnostics (NEVER commit!)
 .local/

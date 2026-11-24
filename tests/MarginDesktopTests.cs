@@ -53,6 +53,7 @@ namespace MarginDesktop.Tests
             RunSuite("9. Guarded Clipboard Snapshot/Restore & History Exclusion", TestClipboardSnapshotAndHistoryExclusion);
             RunSuite("10. 240Hz Dedicated Hook Pump & Hotkey Browser Yield", TestHookPumpAndHotkeyYield);
             RunSuite("11. Phase 2 Hardening (Truncation, Merge/Backup, DPAPI & Redaction)", TestPhase2AdversarialHardening);
+            RunSuite("12. WinShun Resident Plugin JSON-RPC 2.0 Lifecycle & Dual-Mode Bridge", TestWinShunResidentPluginLifecycle);
 
             Console.WriteLine("------------------------------------------------------------");
             Console.WriteLine(string.Format(" Summary: {0} passed, {1} failed", _passed, _failed));
@@ -1271,6 +1272,199 @@ namespace MarginDesktop.Tests
                 {
                     try { Directory.Delete(tempDir, true); } catch { }
                     try { Directory.Delete(corruptDir, true); } catch { }
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Suite 12: WinShun Resident Plugin JSON-RPC 2.0 Lifecycle & Dual-Mode
+        // ---------------------------------------------------------------------
+        private static void TestWinShunResidentPluginLifecycle()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string mainExe = Path.Combine(baseDir, "MarginDesktop.exe");
+            AssertTrue(File.Exists(mainExe), "MarginDesktop.exe present beside test runner: " + mainExe);
+
+            string tempDir = CreateTempDataDir("winshun");
+            using (var mock = new LocalMockHttpServer())
+            {
+                mock.Handler = delegate(HttpListenerRequest req, HttpListenerResponse resp, string reqBody)
+                {
+                    resp.StatusCode = 200;
+                    resp.ContentType = "text/event-stream; charset=utf-8";
+                    using (var sw = new StreamWriter(resp.OutputStream, new UTF8Encoding(false)))
+                    {
+                        sw.Write("data: {\"choices\":[{\"delta\":{\"content\":\"Margin 桌面\"}}]}\n\n");
+                        sw.Flush();
+                        Thread.Sleep(35);
+                        sw.Write("data: {\"choices\":[{\"delta\":{\"content\":\"原生常驻插件已就绪\"}}],\"finish_reason\":\"stop\"}\n\n");
+                        sw.Write("data: [DONE]\n\n");
+                        sw.Flush();
+                    }
+                    resp.OutputStream.Close();
+                };
+
+                try
+                {
+                    var store = new SettingsStore(tempDir);
+                    DesktopSettingsData cfg = store.GetSnapshot();
+                    var mockProv = new ProviderConfigData
+                    {
+                        Id = "ws-mock",
+                        Name = "WinShunMockAI",
+                        Preset = "openai",
+                        Protocol = "openai-chat",
+                        Enabled = true,
+                        BaseUrl = mock.BaseUrl + "/v1",
+                        Model = "gpt-5-mini",
+                        ApiKeys = new List<string> { "mock-winshun-token-12345" }
+                    };
+                    cfg.Providers["ws-mock"] = mockProv;
+                    if (!cfg.ProviderOrder.Contains("ws-mock"))
+                    {
+                        cfg.ProviderOrder.Insert(0, "ws-mock");
+                    }
+                    cfg.Routing.Webpage = "ws-mock";
+                    cfg.Routing.Selection = "inherit";
+                    // Disable global hotkey registration in isolated test so it never collides with live desktop hotkeys
+                    cfg.Hotkeys.ScreenRegion = "关闭快捷键";
+                    cfg.Hotkeys.DirectSelection = "关闭快捷键";
+                    cfg.Hotkeys.QuickWindow = "关闭快捷键";
+                    cfg.Hotkeys.InputTranslate = "关闭快捷键";
+                    store.Save(cfg, false);
+
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = mainExe,
+                        Arguments = "--winshun",
+                        WorkingDirectory = baseDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardInput = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        StandardOutputEncoding = new UTF8Encoding(false),
+                        StandardErrorEncoding = new UTF8Encoding(false)
+                    };
+                    psi.EnvironmentVariables["MARGIN_DESKTOP_DATA_DIR"] = tempDir;
+
+                    using (Process proc = Process.Start(psi))
+                    {
+                        AssertTrue(proc != null, "Spawned MarginDesktop.exe --winshun");
+                        try
+                        {
+                            StreamWriter rpcIn = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false));
+                            rpcIn.NewLine = "\n";
+                            rpcIn.AutoFlush = true;
+
+                            var notifications = new List<Dictionary<string, object>>();
+
+                            Func<int, int, Dictionary<string, object>> sendAndWait = delegate(int reqId, int timeoutMs)
+                            {
+                                var deadline = Stopwatch.StartNew();
+                                while (deadline.ElapsedMilliseconds < timeoutMs)
+                                {
+                                    Task<string> readTask = proc.StandardOutput.ReadLineAsync();
+                                    int remain = Math.Max(50, timeoutMs - (int)deadline.ElapsedMilliseconds);
+                                    AssertTrue(readTask.Wait(remain), "Timed out waiting for JSON-RPC id=" + reqId.ToString(CultureInfo.InvariantCulture));
+                                    string line = readTask.Result;
+                                    AssertTrue(line != null, "Unexpected stdout EOF waiting for id=" + reqId.ToString(CultureInfo.InvariantCulture));
+                                    Dictionary<string, object> msg = JsonHelper.DeserializeObject(line);
+                                    AssertTrue(msg != null, "Valid JSON-RPC 2.0 object on stdout: " + line);
+                                    AssertEqual("2.0", JsonHelper.GetString(msg, "jsonrpc", ""), "jsonrpc version");
+
+                                    if (msg.ContainsKey("id") && JsonHelper.GetInt(msg, "id", -1) == reqId)
+                                    {
+                                        return msg;
+                                    }
+                                    notifications.Add(msg);
+                                }
+                                throw new TimeoutException("Did not receive response for id=" + reqId.ToString(CultureInfo.InvariantCulture));
+                            };
+
+                            // 1. initialize
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1\",\"winshun\":\"0.45.0\",\"locale\":\"zh-CN\",\"theme\":\"dark\",\"capabilities\":{\"hostHotkeys\":true,\"details\":true}}}");
+                            Dictionary<string, object> initResp = sendAndWait(1, 6000);
+                            Dictionary<string, object> initRes = JsonHelper.AsDict(initResp["result"]);
+                            AssertEqual("1", JsonHelper.GetString(initRes, "protocolVersion", ""), "initialize protocolVersion");
+                            AssertEqual("Margin Desktop", JsonHelper.GetString(initRes, "name", ""), "initialize name");
+
+                            // Verify runtime-status.json confirms WinShun mode & 0 standalone tray icon
+                            string statusPath = Path.Combine(tempDir, "runtime-status.json");
+                            AssertTrue(File.Exists(statusPath), "runtime-status.json written in WinShun mode");
+                            Dictionary<string, object> statusJson = JsonHelper.DeserializeObject(File.ReadAllText(statusPath, Encoding.UTF8));
+                            AssertEqual("winshun", JsonHelper.GetString(statusJson, "hostMode", ""), "hostMode == winshun");
+                            AssertEqual(false, JsonHelper.GetBool(statusJson, "standaloneTrayVisible", true), "standaloneTrayVisible == false");
+                            AssertEqual(true, JsonHelper.GetBool(statusJson, "hookServiceRunning", false), "hookServiceRunning == true");
+
+                            // 2. query Control Hub ("m")
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"query\",\"params\":{\"queryId\":201,\"command\":\"m\",\"keyword\":\"m\",\"text\":\"\"}}");
+                            Dictionary<string, object> hubResp = sendAndWait(2, 3000);
+                            List<object> hubItems = JsonHelper.AsList(JsonHelper.AsDict(hubResp["result"])["items"]);
+                            AssertTrue(hubItems != null && hubItems.Count == 4, "Control hub 'm' returns 4 instant actions");
+                            AssertEqual("hub-quick", JsonHelper.GetString(JsonHelper.AsDict(hubItems[0]), "id", ""), "First hub item is hub-quick");
+
+                            // 3. query live SSE translation ("tr Margin Desktop")
+                            notifications.Clear();
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"query\",\"params\":{\"queryId\":202,\"command\":\"tr\",\"keyword\":\"tr\",\"text\":\"Margin Desktop\"}}");
+                            Dictionary<string, object> trResp = sendAndWait(3, 6000);
+                            List<object> trItems = JsonHelper.AsList(JsonHelper.AsDict(trResp["result"])["items"]);
+                            AssertTrue(trItems != null && trItems.Count >= 1, "Translation query returns result row");
+                            Dictionary<string, object> trFirst = JsonHelper.AsDict(trItems[0]);
+                            AssertEqual("t", JsonHelper.GetString(trFirst, "id", ""), "Primary translation item id == 't' for WinShun TranslateText compatibility");
+                            AssertEqual("Margin 桌面原生常驻插件已就绪", JsonHelper.GetString(trFirst, "copy", ""), "Streamed SSE translation copy matches");
+
+                            List<object> trActions = JsonHelper.AsList(trFirst["actions"]);
+                            AssertTrue(trActions != null && trActions.Count == 2, "Translation row exposes Ctrl+Enter & Shift+Enter secondary actions");
+                            AssertEqual("Ctrl+Enter", JsonHelper.GetString(JsonHelper.AsDict(trActions[0]), "key", ""), "open-card bound to Ctrl+Enter via 'key'");
+
+                            bool sawPartialOrProgress = false;
+                            for (int i = 0; i < notifications.Count; i++)
+                            {
+                                string nm = JsonHelper.GetString(notifications[i], "method", "");
+                                if (nm == "query/partial" || nm == "winshun/progress")
+                                {
+                                    sawPartialOrProgress = true;
+                                }
+                            }
+                            AssertTrue(sawPartialOrProgress, "Emitted query/partial and/or winshun/progress notifications during streaming query");
+
+                            // 4. trayMenu (<250ms) + hub-toggle state roundtrip
+                            var traySw = Stopwatch.StartNew();
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"trayMenu\",\"params\":{}}");
+                            Dictionary<string, object> trayResp = sendAndWait(4, 2000);
+                            traySw.Stop();
+                            AssertTrue(traySw.ElapsedMilliseconds < 500, "trayMenu responded rapidly (" + traySw.ElapsedMilliseconds + "ms)");
+                            List<object> trayItems = JsonHelper.AsList(JsonHelper.AsDict(trayResp["result"])["items"]);
+                            AssertTrue(trayItems != null && trayItems.Count == 7, "trayMenu returns 7 entries (5 actions + 2 separators)");
+
+                            // 5. action (copy)
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"action\",\"params\":{\"command\":\"tr\",\"action\":\"default\",\"item\":{\"id\":\"t\",\"copy\":\"Margin 桌面原生常驻插件已就绪\"},\"text\":\"Margin Desktop\"}}");
+                            Dictionary<string, object> actResp = sendAndWait(5, 2000);
+                            List<object> effects = JsonHelper.AsList(JsonHelper.AsDict(actResp["result"])["effects"]);
+                            AssertTrue(effects != null && effects.Count == 2, "Copy action returns copy + hide effects");
+                            AssertEqual("copy", JsonHelper.GetString(JsonHelper.AsDict(effects[0]), "type", ""), "First effect is copy");
+                            AssertEqual("Margin 桌面原生常驻插件已就绪", JsonHelper.GetString(JsonHelper.AsDict(effects[0]), "text", ""), "Copied text matches");
+
+                            // 6. shutdown -> clean 0-orphan exit
+                            rpcIn.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"shutdown\",\"params\":{}}");
+                            Dictionary<string, object> shutResp = sendAndWait(6, 3000);
+                            AssertTrue(shutResp.ContainsKey("result"), "shutdown acknowledged");
+                            AssertTrue(proc.WaitForExit(3500), "WinShun resident plugin exited cleanly within 3.5s of shutdown");
+                            AssertEqual(0, proc.ExitCode, "WinShun resident plugin ExitCode == 0");
+                        }
+                        finally
+                        {
+                            if (!proc.HasExited)
+                            {
+                                try { proc.Kill(); } catch { }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    try { Directory.Delete(tempDir, true); } catch { }
                 }
             }
         }

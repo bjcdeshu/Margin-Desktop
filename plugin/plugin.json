@@ -1,0 +1,97 @@
+{
+  "manifest": 1,
+  "id": "margin.desktop",
+  "name": {
+    "zh": "Margin 翻译与划词",
+    "en": "Margin Desktop"
+  },
+  "version": "1.0.0",
+  "description": {
+    "zh": "融合 Margin 浏览器翻译大脑的桌面原生常驻插件：Win顺 搜索框 tr/fy 实时翻译、m 控制中心、桌面全局划词浮条、Alt+S 屏幕框选 OCR/视觉精翻、连按三次空格输入框秒译，浏览器内自动避让。",
+    "en": "Margin-compatible desktop translation & OCR resident plugin for WinShun: live tr/fy launcher translation, m control hub, selection toolbar, Alt+S screen OCR/Vision, and Triple-Space input quick-translate with browser auto-yield."
+  },
+  "author": "Margin Desktop",
+  "homepage": "https://github.com/bjcdeshu/Margin-Desktop",
+  "license": "MIT",
+  "minWinShun": "0.32.0",
+  "icon": "icon.png",
+  "runtime": {
+    "mode": "resident",
+    "program": "MarginDesktop.exe",
+    "args": [
+      "--winshun"
+    ],
+    "start": "eager",
+    "sandbox": "normal",
+    "timeoutMs": 10000,
+    "debounceMs": 260,
+    "idleExitSec": 0,
+    "memoryMB": 1024
+  },
+  "permissions": [
+    "ui",
+    "processes",
+    "network",
+    "clipboard:read",
+    "clipboard:write",
+    "files:read",
+    "files:write",
+    "notifications",
+    "winshun:open"
+  ],
+  "trayMenu": {
+    "zh": "Margin 翻译",
+    "en": "Margin Translate"
+  },
+  "settingsWindow": true,
+  "translate": "tr",
+  "commands": [
+    {
+      "id": "tr",
+      "keyword": [
+        "tr",
+        "fy",
+        "mtr"
+      ],
+      "title": {
+        "zh": "Margin 翻译",
+        "en": "Margin Translate"
+      },
+      "description": {
+        "zh": "流式 AI / 术语保护翻译（中⇄英智能互译），回车复制译文，Ctrl+Enter 展开译文卡片",
+        "en": "Streaming AI & glossary-protected translation (Enter copies, Ctrl+Enter opens Result Card)"
+      },
+      "icon": "icon.png",
+      "hint": {
+        "zh": "输入要翻译的词句或段落…",
+        "en": "Type text to translate…"
+      },
+      "ai": {
+        "description": "Translate text using Margin Desktop's configured LLM/translation channels and domain glossaries (Chinese to English, other languages to Chinese)."
+      }
+    },
+    {
+      "id": "m",
+      "keyword": [
+        "m",
+        "margin"
+      ],
+      "title": {
+        "zh": "Margin 控制中心",
+        "en": "Margin Control Hub"
+      },
+      "description": {
+        "zh": "快捷翻译窗、屏幕框选 OCR/视觉精翻、Margin Studio 设置、暂停/恢复划词与三击空格",
+        "en": "Quick Translate Window, Screen Region OCR/Vision, Margin Studio Settings, and Pause/Resume hooks"
+      },
+      "icon": "icon.png",
+      "hint": {
+        "zh": "回车查看快捷操作，或直接输入子命令 / 待译文本",
+        "en": "Browse Margin actions or type subcommand / text"
+      }
+    }
+  ],
+  "ai": {
+    "expose": true
+  }
+}
