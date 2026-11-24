@@ -226,6 +226,7 @@ namespace MarginDesktop.Core
     {
         public bool? SupportsTemperature { get; set; }
         public bool? SupportsReasoningEffort { get; set; }
+        public bool? DisallowsReasoningEffortNone { get; set; }
         public int? LearnedFromStatus { get; set; }
         public long UpdatedAt { get; set; }
     }

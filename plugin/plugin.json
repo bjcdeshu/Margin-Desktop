@@ -5,7 +5,7 @@
     "zh": "Margin 翻译与划词",
     "en": "Margin Desktop"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": {
     "zh": "融合 Margin 浏览器翻译大脑的桌面原生常驻插件：Win顺 搜索框 tr/fy 实时翻译、m 控制中心、桌面全局划词浮条、Alt+S 屏幕框选 OCR/视觉精翻、连按三次空格输入框秒译，浏览器内自动避让。",
     "en": "Margin-compatible desktop translation & OCR resident plugin for WinShun: live tr/fy launcher translation, m control hub, selection toolbar, Alt+S screen OCR/Vision, and Triple-Space input quick-translate with browser auto-yield."

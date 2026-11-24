@@ -597,6 +597,7 @@ namespace MarginDesktop.App
         private PhysicalPoint _pendingSelectionPoint;
         private PhysicalPoint _activeInputPillAnchor;
         private volatile bool _inputCancelNotified;
+        private volatile bool _inputPasteSuccessShown;
         private string _lastToolbarFingerprint;
         private long _lastToolbarShownAtMs;
         private IntPtr _lastPassiveHwnd;
@@ -670,6 +671,17 @@ namespace MarginDesktop.App
             {
                 _activeInputPillAnchor = anchor;
                 EnsureInputStatusPill().ShowTranslating(anchor, text);
+            };
+            _inputTranslator.PasteCommitted += delegate(PhysicalPoint anchor)
+            {
+                _inputPasteSuccessShown = true;
+                PostUi(delegate
+                {
+                    if (!_shuttingDown)
+                    {
+                        EnsureInputStatusPill().ShowSuccess(anchor, "已译写 · Ctrl+Z 撤回", 1300);
+                    }
+                });
             };
             _windowPrefs = new WindowPreferences(Path.Combine(_dataDirectory, "window-state.json"));
 
@@ -1179,12 +1191,23 @@ namespace MarginDesktop.App
                 return;
             }
 
+            if (byTripleSpace && preEval.Foreground != null)
+            {
+                IntPtr fgHwnd = preEval.Foreground.Hwnd;
+                bool hasWitness = _hookService != null && _hookService.HasRecentTypingWitness(fgHwnd, 60000);
+                if (!InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(preEval.Foreground, fgHwnd, hasWitness))
+                {
+                    return;
+                }
+            }
+
             if (_inputQuickCts != null)
             {
                 try { _inputQuickCts.Cancel(); _inputQuickCts.Dispose(); } catch { }
             }
 
             _inputCancelNotified = false;
+            _inputPasteSuccessShown = false;
             PhysicalPoint initialAnchor = InputQuickTranslator.ResolveInputStatusAnchorPoint(preEval.Foreground);
             _activeInputPillAnchor = initialAnchor;
             EnsureInputStatusPill().ShowTranslating(initialAnchor, "正在译写… · Esc 取消");
@@ -1202,7 +1225,10 @@ namespace MarginDesktop.App
                     if (_shuttingDown) return;
                     if (res != null && res.Ok)
                     {
-                        EnsureInputStatusPill().ShowSuccess(_activeInputPillAnchor, "已译写 · Ctrl+Z 撤回", 1300);
+                        if (!_inputPasteSuccessShown)
+                        {
+                            EnsureInputStatusPill().ShowSuccess(_activeInputPillAnchor, "已译写 · Ctrl+Z 撤回", 1300);
+                        }
                         return;
                     }
 
@@ -2075,6 +2101,14 @@ namespace MarginDesktop.App
             {
                 if (_hookService != null)
                 {
+                    if (_foregroundGuard != null)
+                    {
+                        ForegroundAppSnapshot fg = _foregroundGuard.GetForegroundSnapshot();
+                        if (fg != null && fg.Hwnd != IntPtr.Zero)
+                        {
+                            _hookService.RecordTypingWitnessForTesting(fg.Hwnd);
+                        }
+                    }
                     int t0 = Environment.TickCount;
                     _hookService.SimulatePhysicalKeyForTesting(0x0100, 0x20, t0);
                     _hookService.SimulatePhysicalKeyForTesting(0x0101, 0x20, t0 + 40);

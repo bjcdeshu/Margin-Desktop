@@ -241,7 +241,9 @@ namespace MarginDesktop.Core
                 ? "single-text"
                 : ((string.Equals(request.Action, "explain", StringComparison.OrdinalIgnoreCase) || string.Equals(request.Action, "summarize", StringComparison.OrdinalIgnoreCase))
                     ? "markdown"
-                    : (assistant != null ? assistant.Codec : "json-batch"));
+                    : ((PromptEngine.IsSingleItemDesktopDirectScene(effectiveScene) && PromptEngine.IsBuiltinOrEmptyAssistant(assistant))
+                        ? "direct-plain"
+                        : (assistant != null ? assistant.Codec : "json-batch")));
 
             bool useCache = !request.BypassCache &&
                             !string.Equals(effectiveScene, "input", StringComparison.OrdinalIgnoreCase) &&
@@ -588,6 +590,7 @@ namespace MarginDesktop.Core
             double? currentTemperature = resolvedTemp.Value;
             string currentTrace = resolvedTemp.Trace;
             bool omitReasoningEffort = (cachedCap != null && cachedCap.SupportsReasoningEffort.HasValue && !cachedCap.SupportsReasoningEffort.Value);
+            bool disallowReasoningNone = (cachedCap != null && cachedCap.DisallowsReasoningEffortNone.HasValue && cachedCap.DisallowsReasoningEffortNone.Value);
 
             if (string.Equals(provider.Protocol, "anthropic-messages", StringComparison.OrdinalIgnoreCase) &&
                 provider.ThinkingPolicy != null &&
@@ -601,6 +604,7 @@ namespace MarginDesktop.Core
             int attempts = 0;
             int transientRetries = 0;
             bool strippedTemperature = false;
+            bool downgradedReasoningNone = false;
             bool strippedReasoningEffort = false;
             bool recoveredUnsupportedParam = false;
 
@@ -665,11 +669,13 @@ namespace MarginDesktop.Core
                 }
 
                 bool sentReasoningProbe = false;
+                string sentReasoningValue = null;
                 if (string.Equals(provider.Protocol, "openai-chat", StringComparison.OrdinalIgnoreCase))
                 {
                     ProviderClients.BuildOpenAiRequestBody(
-                        provider, effectiveModel, request.Scene, "", "", null,
-                        currentTemperature, omitReasoningEffort, useStream, out sentReasoningProbe);
+                        provider, effectiveModel, request.Scene, request.Action ?? "translate", "", "", null,
+                        currentTemperature, omitReasoningEffort, disallowReasoningNone, useStream,
+                        out sentReasoningProbe, out sentReasoningValue);
                 }
 
                 AiCallResponse callResp = null;
@@ -683,6 +689,7 @@ namespace MarginDesktop.Core
                         {
                             Provider = provider,
                             Scene = request.Scene,
+                            Action = request.Action ?? "translate",
                             Endpoint = resolvedEndpoint,
                             ApiKey = apiKey,
                             ModelOverride = effectiveModel,
@@ -691,6 +698,7 @@ namespace MarginDesktop.Core
                             ImageDataUrl = imageDataUrl,
                             EffectiveTemperature = currentTemperature,
                             OmitReasoningEffort = omitReasoningEffort,
+                            DisallowReasoningEffortNone = disallowReasoningNone,
                             Stream = useStream,
                             OnRawDelta = onRawDelta,
                             CancellationToken = request.CancellationToken
@@ -758,14 +766,25 @@ namespace MarginDesktop.Core
 
                 if (httpEx != null)
                 {
-                    // Defense 4b: Strip reasoning_effort FIRST on HTTP 400/422
-                    if (!strippedReasoningEffort &&
-                        TemperatureGuard.ShouldStripReasoningEffortAndRetry(httpEx.StatusCode, httpEx.ResponseBody, sentReasoningProbe))
+                    // Defense 4b: Self-healing reasoning_effort step-down ("none" -> "low" -> omit) on HTTP 400/422 + persist capability cache
+                    string reStep = sentReasoningProbe
+                        ? TemperatureGuard.ClassifyReasoningEffortRetryStep(httpEx.StatusCode, httpEx.ResponseBody, sentReasoningValue)
+                        : null;
+
+                    if (reStep == "downgrade-to-low" && !downgradedReasoningNone)
+                    {
+                        downgradedReasoningNone = true;
+                        disallowReasoningNone = true;
+                        recoveredUnsupportedParam = true;
+                        _settingsStore.RecordModelCapability(capabilityKey, null, null, httpEx.StatusCode, true);
+                        retryImmediately = true;
+                    }
+                    else if ((reStep == "omit" || (reStep == "downgrade-to-low" && downgradedReasoningNone)) && !strippedReasoningEffort)
                     {
                         strippedReasoningEffort = true;
                         omitReasoningEffort = true;
                         recoveredUnsupportedParam = true;
-                        _settingsStore.RecordModelCapability(capabilityKey, null, false, httpEx.StatusCode);
+                        _settingsStore.RecordModelCapability(capabilityKey, null, false, httpEx.StatusCode, true);
                         retryImmediately = true;
                     }
                     // Defense 4a: Strip temperature SECOND on HTTP 400/422 + persist capability cache

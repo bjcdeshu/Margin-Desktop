@@ -47,7 +47,27 @@ namespace MarginDesktop.Core
             }
 
             string currentClean;
-            if (_isDirectMarkdown)
+            if (string.Equals(_codecId, "direct-plain", StringComparison.OrdinalIgnoreCase))
+            {
+                string trimmedVis = visible.TrimStart();
+                if (trimmedVis.StartsWith("<yaml", StringComparison.OrdinalIgnoreCase))
+                {
+                    currentClean = PromptEngine.ExtractStreamingYamlSingleTrans(visible);
+                }
+                else if (trimmedVis.StartsWith("[{", StringComparison.Ordinal))
+                {
+                    currentClean = PromptEngine.ExtractStreamingJsonSingleTrans(visible);
+                }
+                else if (trimmedVis.Length > 0 && trimmedVis.Length < 5 && "<yaml".StartsWith(trimmedVis, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _lastCleanText;
+                }
+                else
+                {
+                    currentClean = trimmedVis;
+                }
+            }
+            else if (_isDirectMarkdown)
             {
                 currentClean = visible.TrimStart();
             }
@@ -200,6 +220,32 @@ namespace MarginDesktop.Core
                     SystemPrompt = string.Format(
                         "You are Margin Desktop, a crisp editorial summarizer. Summarize the core points of the passage in {0} using concise bullet points with zero filler.{1}",
                         toName, gBlock),
+                    UserPrompt = sourceText ?? ""
+                };
+            }
+
+            // Optimization A: Zero-wrapper DirectPlain Codec for Single-Item Desktop Translation!
+            // Bypasses builtin-yaml (and its `thinking:` essay field!) / json-batch / delimiter wrappers on desktop single-item scenes
+            // unless the user explicitly configured a custom non-builtin assistant.
+            if (IsSingleItemDesktopDirectScene(scene) && IsBuiltinOrEmptyAssistant(assistant))
+            {
+                string gBlock = glossaryVars.GlossaryInstruction.Length > 0
+                    ? ("\n\n" + glossaryVars.GlossaryInstruction)
+                    : "";
+                bool isInput = string.Equals(scene, "input", StringComparison.OrdinalIgnoreCase) || normAction == "input";
+                string directSys = isInput
+                    ? string.Format(
+                        "You are Margin Desktop Input Translator. Rewrite and translate the user's draft into concise, natural, idiomatic, native-speaker {0} ready to send directly in chat or email. Preserve @mentions, #hashtags, URLs, Markdown, and inline code/identifiers verbatim. Output ONLY the translated text itself — NO explanations, NO quotes, NO YAML/JSON/XML tags, and NO introductory text.{1}",
+                        toName, gBlock)
+                    : string.Format(
+                        "You are Margin Desktop, a senior bilingual translator rendering text into accurate, natural, idiomatic {0} (\"信达雅\") with zero translationese. Preserve Markdown structure, line breaks, code/CLI identifiers, numbers, URLs, and inline tags verbatim. Output ONLY the translated text itself — NO explanations, NO dictionary notes, NO YAML/JSON/XML wrappers, and NO surrounding code fences.{1}",
+                        toName, gBlock);
+
+                return new EncodedPromptResult
+                {
+                    CodecId = "direct-plain",
+                    IsDirectMarkdown = true,
+                    SystemPrompt = directSys,
                     UserPrompt = sourceText ?? ""
                 };
             }
@@ -461,12 +507,49 @@ namespace MarginDesktop.Core
             return Regex.Replace(pre, @"\{\{\s*(?:yaml_)?text\s*\}\}", delegate(Match _) { return flow; });
         }
 
+        public static bool IsBuiltinOrEmptyAssistant(AssistantConfigData assistant)
+        {
+            if (assistant == null || string.IsNullOrWhiteSpace(assistant.Id))
+            {
+                return true;
+            }
+            return assistant.Id.Trim().StartsWith("builtin-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsSingleItemDesktopDirectScene(string scene)
+        {
+            if (string.IsNullOrWhiteSpace(scene)) return false;
+            string s = scene.Trim().ToLowerInvariant();
+            return s == "input" ||
+                   s == "selection" ||
+                   s == "ocr" ||
+                   s == "quick" ||
+                   s == "quickwindow" ||
+                   s == "quick-window" ||
+                   s == "hover" ||
+                   s == "service-test";
+        }
+
         public static string DecodeSingleItemOutput(string codecId, bool isDirectMarkdown, string rawOutput, AssistantConfigData assistant = null)
         {
             string stripped = StripThinkingBlocks(rawOutput);
             if (string.IsNullOrWhiteSpace(stripped))
             {
                 return "";
+            }
+            if (string.Equals(codecId, "direct-plain", StringComparison.OrdinalIgnoreCase))
+            {
+                if (stripped.StartsWith("<yaml", StringComparison.OrdinalIgnoreCase))
+                {
+                    string y = DecodeYamlSingleItem(stripped);
+                    if (!string.IsNullOrWhiteSpace(y)) return y;
+                }
+                if (stripped.StartsWith("[{", StringComparison.Ordinal))
+                {
+                    string j = DecodeJsonSingleItem(stripped);
+                    if (!string.IsNullOrWhiteSpace(j)) return j;
+                }
+                return UnfenceIfWrapped(stripped);
             }
             if (isDirectMarkdown)
             {

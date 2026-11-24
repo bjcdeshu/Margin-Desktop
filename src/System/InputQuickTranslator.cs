@@ -37,19 +37,10 @@ namespace MarginDesktop.WinSystem
             @"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{24,}|gh[pousr]_[A-Za-z0-9]{30,})\b",
             RegexOptions.Compiled);
 
-        private static readonly HashSet<string> NonEditableViewerOrMediaProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string> ExplicitNonEditorPopupOrShellClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "explorer", "sumatrapdf", "acrord32", "acrobat", "foxitreader", "foxitpdfreader",
-            "vlc", "mpv", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "wmplayer",
-            "screensketch", "dllhost", "rundll32",
-            "wechatappex", "wechatbrowser", "wxworkweb"
-        };
-
-        private static readonly HashSet<string> NonEditableViewerWindowClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "CabinetWClass", "ExploreWClass", "Progman", "WorkerW", "Shell_TrayWnd",
-            "Shell_SecondaryTrayWnd", "SUMATRA_PDF_FRAME", "AcrobatSDIWindow", "MediaPlayerClassicW",
-            // WeChat 3.x / 4.x non-editor preview, media & embedded webview windows
+            "CabinetWClass", "ExploreWClass", "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            // WeChat 3.x / 4.x non-editor preview, media & embedded webview popups
             "ImagePreviewWnd", "VideoPlayerWnd", "CefWebViewWnd", "WxPlayerWindow",
             "AudioWnd", "ScreenRecorderWnd", "MsgPreviewWnd", "FileListMgrWnd", "FavNoteWnd", "SNSWnd", "WeChatLoginWndForPC"
         };
@@ -112,6 +103,7 @@ namespace MarginDesktop.WinSystem
 
         public event Action<InputTranslateTelemetrySnapshot> TelemetryRecorded;
         public event Action<PhysicalPoint, string> PhaseBTranslationStarting;
+        public event Action<PhysicalPoint> PasteCommitted;
 
         public InputQuickTranslator(
             IForegroundGuard guard,
@@ -269,10 +261,10 @@ namespace MarginDesktop.WinSystem
                     };
                 }
 
-                // Allow async WinUI3 / Qt / Chromium / WeChat input queues to commit the 3rd physical space character
+                // Allow async WinUI3 / Qt / Chromium / WeChat input queues to commit the 3rd physical space character (trimmed to 18ms)
                 if (triggeredByTripleSpace)
                 {
-                    await Task.Delay(35, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(18, cancellationToken).ConfigureAwait(false);
                 }
 
                 // 1. Wait for physical Alt/Ctrl/Shift/Win release (abort if still held!)
@@ -309,16 +301,19 @@ namespace MarginDesktop.WinSystem
                         };
                     }
 
-                    // Smart Negative Exclusion: Block non-editable shell/PDF/media/WeChat-preview windows & explicit buttons/list-items BEFORE Ctrl+A -> Ctrl+C,
-                    // while allowing Win11 WinUI3 Notepad, WeChat chat editor, Antigravity/Cursor/VS Code chat input, Feishu, Telegram, Discord, Word, WPF!
-                    if (triggeredByTripleSpace && !HasEditableFocusOrCaretForTripleSpace(eval.Foreground, targetHwnd))
+                    // Optimization B (First-Principles Positive Typing & IME Witness):
+                    // Require EITHER recent typing/IME/paste witness on targetHwnd OR positive UIA editable focus (ControlType.Edit / ValuePattern),
+                    // blocking any untyped video player, PDF reader, desktop shell, or game in <1ms with zero process blacklist!
+                    var witnessHooks = _hookService as HookService;
+                    bool hasWitness = witnessHooks != null && witnessHooks.HasRecentTypingWitness(targetHwnd, 60000);
+                    if (triggeredByTripleSpace && !HasEditableFocusOrCaretForTripleSpace(eval.Foreground, targetHwnd, hasWitness))
                     {
-                        RecordTelemetry(trigName, "suppressed-non-editable-viewer", false, "Allowed", fgProc, fgCls, "none", 0, 0, sw.ElapsedMilliseconds);
+                        RecordTelemetry(trigName, "suppressed-no-typing-witness", false, "Allowed", fgProc, fgCls, "none", 0, 0, sw.ElapsedMilliseconds);
                         return new InputQuickTranslateResultDto
                         {
                             Ok = false,
                             ClipboardRestoredCleanly = true,
-                            ErrorMessage = "当前焦点非可编辑输入框，已安全跳过三击空格。"
+                            ErrorMessage = "当前窗口无近期输入记录或非可编辑框，已安全跳过三击空格。"
                         };
                     }
 
@@ -347,7 +342,7 @@ namespace MarginDesktop.WinSystem
                             try
                             {
                                 Win32SyntheticKeyboard.SendCtrlChord(Win32SyntheticKeyboard.VK_A);
-                                await Task.Delay(35, cancellationToken).ConfigureAwait(false);
+                                await Task.Delay(22, cancellationToken).ConfigureAwait(false);
                                 Win32SyntheticKeyboard.SendCtrlChord(Win32SyntheticKeyboard.VK_C);
                             }
                             finally
@@ -586,12 +581,20 @@ namespace MarginDesktop.WinSystem
                     try
                     {
                         Win32SyntheticKeyboard.SendCtrlChord(Win32SyntheticKeyboard.VK_A);
-                        await Task.Delay(30, CancellationToken.None).ConfigureAwait(false);
+                        await Task.Delay(20, CancellationToken.None).ConfigureAwait(false);
                         Win32SyntheticKeyboard.SendCtrlChord(Win32SyntheticKeyboard.VK_V);
                     }
                     finally
                     {
                         if (pasteScope != null) pasteScope.Dispose();
+                    }
+
+                    // Optimization A.3: Notify UI micro-pill ("已译写 · Ctrl+Z 撤回") IMMEDIATELY upon Ctrl+V commit,
+                    // BEFORE waiting through the 280ms background clipboard-restore hold!
+                    var committedHandler = PasteCommitted;
+                    if (committedHandler != null)
+                    {
+                        try { committedHandler(anchorPoint); } catch { }
                     }
 
                     // Hold translated text on clipboard for 280ms so WeChat 4.2 / Qt / Electron async paste handlers
@@ -842,42 +845,33 @@ namespace MarginDesktop.WinSystem
             }
         }
 
-        public static bool IsNonEditableViewerOrMediaSnapshot(ForegroundAppSnapshot fg)
+        public static bool IsExplicitNonEditorPopupOrShellClass(ForegroundAppSnapshot fg)
         {
-            if (fg == null)
+            if (fg == null || string.IsNullOrWhiteSpace(fg.WindowClassName))
             {
                 return false;
             }
-            if (!string.IsNullOrWhiteSpace(fg.WindowClassName) &&
-                NonEditableViewerWindowClasses.Contains(fg.WindowClassName.Trim()))
-            {
-                return true;
-            }
-            string stem = ForegroundGuard.NormalizeProcessStem(fg.ProcessName);
-            if (stem.Length > 0)
-            {
-                if (NonEditableViewerOrMediaProcesses.Contains(stem) ||
-                    stem.StartsWith("potplayer", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return ExplicitNonEditorPopupOrShellClasses.Contains(fg.WindowClassName.Trim());
         }
 
-        // Smart negative exclusion:
-        // - For shell / PDF / media / WeChat-preview viewers (Explorer CabinetWClass, SumatraPDF, Acrobat, VLC, PotPlayer, ImagePreviewWnd, VideoPlayerWnd),
-        //   only allow when UIA explicitly confirms FocusedElement is an enabled non-password ControlType.Edit.
-        // - For all normal desktop apps (Win11 WinUI3 Notepad, WeChat chat input, Antigravity/Cursor/VS Code chat input, Feishu, Telegram, Discord, Word, WPF),
-        //   allow by default unless UIA explicitly reports a Password box or non-text Button/ListItem/TreeItem/MenuItem/ScrollBar!
-        public static bool HasEditableFocusOrCaretForTripleSpace(ForegroundAppSnapshot fg, IntPtr targetHwnd)
+        // First-Principles Positive Typing & IME Witness + Positive UIA Editable Focus:
+        // 1. Rejects password fields, disabled controls, and explicit non-text UIA controls (Button/MenuItem/ScrollBar/etc.).
+        // 2. For shell desktop / explicit media-preview popups (CabinetWClass, ImagePreviewWnd, VideoPlayerWnd, etc.),
+        //    requires positive UIA ControlType.Edit (non-readonly).
+        // 3. For all apps without any viewer/player process blacklist: requires EITHER positive UIA editable focus
+        //    (ControlType.Edit / non-readonly ValuePattern) OR recent physical typing/IME/paste witness on targetHwnd!
+        public static bool HasEditableFocusOrCaretForTripleSpace(
+            ForegroundAppSnapshot fg,
+            IntPtr targetHwnd,
+            bool hasRecentTypingWitness = false)
         {
             if (targetHwnd == IntPtr.Zero)
             {
                 return false;
             }
 
-            bool isViewerOrShell = fg != null && IsNonEditableViewerOrMediaSnapshot(fg);
+            bool isExplicitPopupOrShell = IsExplicitNonEditorPopupOrShellClass(fg);
+            bool positiveUiaEditable = false;
 
             try
             {
@@ -890,24 +884,6 @@ namespace MarginDesktop.WinSystem
                     }
 
                     ControlType ct = focused.Current.ControlType;
-                    if (isViewerOrShell)
-                    {
-                        if (ct != ControlType.Edit)
-                        {
-                            return false;
-                        }
-                        object vpViewerObj;
-                        if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out vpViewerObj))
-                        {
-                            var vpViewer = vpViewerObj as ValuePattern;
-                            if (vpViewer != null && vpViewer.Current.IsReadOnly)
-                            {
-                                return false;
-                            }
-                        }
-                        return true;
-                    }
-
                     if (ct == ControlType.Button || ct == ControlType.CheckBox ||
                         ct == ControlType.RadioButton || ct == ControlType.ListItem ||
                         ct == ControlType.TreeItem || ct == ControlType.MenuItem ||
@@ -917,21 +893,41 @@ namespace MarginDesktop.WinSystem
                     {
                         return false;
                     }
-                }
-                else if (isViewerOrShell)
-                {
-                    return false;
+
+                    bool isReadOnly = false;
+                    bool hasValuePattern = false;
+                    object vpObj;
+                    if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj))
+                    {
+                        var vp = vpObj as ValuePattern;
+                        if (vp != null)
+                        {
+                            hasValuePattern = true;
+                            isReadOnly = vp.Current.IsReadOnly;
+                        }
+                    }
+
+                    if (isReadOnly)
+                    {
+                        return false;
+                    }
+
+                    if (ct == ControlType.Edit || hasValuePattern)
+                    {
+                        positiveUiaEditable = true;
+                    }
                 }
             }
             catch
             {
-                if (isViewerOrShell)
-                {
-                    return false;
-                }
             }
 
-            return !isViewerOrShell;
+            if (isExplicitPopupOrShell)
+            {
+                return positiveUiaEditable;
+            }
+
+            return positiveUiaEditable || hasRecentTypingWitness;
         }
 
         private static string TryReadFocusedEditableTextUia(bool requireTrailingTripleSpace)

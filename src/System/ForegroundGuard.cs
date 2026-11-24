@@ -70,7 +70,7 @@ namespace MarginDesktop.WinSystem
 
         private static readonly HashSet<string> DefaultTerminals = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost",
+            "windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost", "wsl", "wslhost", "bash",
             "mintty", "wezterm", "wezterm-gui", "alacritty", "hyper", "tabby", "warp"
         };
 

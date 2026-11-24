@@ -47,6 +47,7 @@ namespace MarginDesktop.Core
     {
         public ProviderConfigData Provider { get; set; }
         public string Scene { get; set; }
+        public string Action { get; set; }
         public string Endpoint { get; set; }
         public string ApiKey { get; set; }
         public string ModelOverride { get; set; }
@@ -55,6 +56,7 @@ namespace MarginDesktop.Core
         public string ImageDataUrl { get; set; }
         public double? EffectiveTemperature { get; set; }
         public bool OmitReasoningEffort { get; set; }
+        public bool DisallowReasoningEffortNone { get; set; }
         public bool Stream { get; set; }
         public Action<string> OnRawDelta { get; set; }
         public int ConnectTimeoutMs { get; set; }
@@ -112,7 +114,29 @@ namespace MarginDesktop.Core
             bool stream,
             out bool sentReasoningEffort)
         {
+            string unusedEffortVal;
+            return BuildOpenAiRequestBody(
+                provider, model, scene, "translate", systemPrompt, userPrompt, imageDataUrl,
+                effectiveTemperature, omitReasoningEffort, false, stream, out sentReasoningEffort, out unusedEffortVal);
+        }
+
+        public static Dictionary<string, object> BuildOpenAiRequestBody(
+            ProviderConfigData provider,
+            string model,
+            string scene,
+            string action,
+            string systemPrompt,
+            string userPrompt,
+            string imageDataUrl,
+            double? effectiveTemperature,
+            bool omitReasoningEffort,
+            bool disallowReasoningEffortNone,
+            bool stream,
+            out bool sentReasoningEffort,
+            out string sentReasoningEffortValue)
+        {
             sentReasoningEffort = false;
+            sentReasoningEffortValue = null;
             var messages = new List<object>();
 
             if (!string.IsNullOrWhiteSpace(systemPrompt))
@@ -161,7 +185,10 @@ namespace MarginDesktop.Core
                 body["stream"] = true;
             }
 
-            ApplyOpenAiThinkingPolicy(body, provider, model, scene, omitReasoningEffort, out sentReasoningEffort);
+            ApplyOpenAiThinkingPolicy(
+                body, provider, model, scene, action,
+                omitReasoningEffort, disallowReasoningEffortNone,
+                out sentReasoningEffort, out sentReasoningEffortValue);
             return body;
         }
 
@@ -170,15 +197,22 @@ namespace MarginDesktop.Core
             ProviderConfigData provider,
             string model,
             string scene,
+            string action,
             bool omitReasoningEffort,
-            out bool sentReasoningEffort)
+            bool disallowReasoningEffortNone,
+            out bool sentReasoningEffort,
+            out string sentReasoningEffortValue)
         {
             sentReasoningEffort = false;
+            sentReasoningEffortValue = null;
             var thinking = provider != null && provider.ThinkingPolicy != null
                 ? provider.ThinkingPolicy
                 : new ThinkingPolicyData();
             string mode = thinking.Mode ?? "provider-default";
             string mTrim = (model ?? "").Trim();
+            string normAct = string.IsNullOrWhiteSpace(action) ? "translate" : action.Trim().ToLowerInvariant();
+            bool isExplainOrSummarize = normAct == "explain" || normAct == "summarize";
+            string zeroOrLowEffort = disallowReasoningEffortNone ? "low" : "none";
 
             bool isZhipu = (provider != null && string.Equals(provider.Preset, "zhipu", StringComparison.OrdinalIgnoreCase)) ||
                            mTrim.StartsWith("glm-", StringComparison.OrdinalIgnoreCase);
@@ -186,8 +220,7 @@ namespace MarginDesktop.Core
             bool isQwen = Regex.IsMatch(mTrim, @"\b(?:qwen|qwq)", RegexOptions.IgnoreCase);
 
             // Fast interactive path for Input Quick-Translate (Triple-Space & Alt+I):
-            // Always prefer minimal reasoning ("low" / disabled) so reasoning models like gpt-6-luna respond in ~1s instead of ~5s!
-            // Layer 4b in TranslationCoordinator automatically strips & caches if an upstream gateway rejects reasoning_effort.
+            // Send "none" (falling back to "low" -> omit if endpoint rejects "none") for 0 reasoning_tokens!
             if (string.Equals(scene, "input", StringComparison.OrdinalIgnoreCase))
             {
                 if (isZhipu)
@@ -200,8 +233,9 @@ namespace MarginDesktop.Core
                 {
                     if (!omitReasoningEffort)
                     {
-                        body["reasoning_effort"] = "low";
+                        body["reasoning_effort"] = zeroOrLowEffort;
                         sentReasoningEffort = true;
+                        sentReasoningEffortValue = zeroOrLowEffort;
                     }
                 }
                 else if (isQwen)
@@ -213,13 +247,20 @@ namespace MarginDesktop.Core
 
             if (string.Equals(mode, "provider-default", StringComparison.OrdinalIgnoreCase))
             {
-                if (!omitReasoningEffort &&
-                    (string.Equals(scene, "hover", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(scene, "selection", StringComparison.OrdinalIgnoreCase)) &&
-                    TemperatureGuard.IsOpenAiLightReasoningModel(mTrim))
+                if (!omitReasoningEffort && (TemperatureGuard.IsOpenAiLightReasoningModel(mTrim) || isOpenAiReasoning))
                 {
-                    body["reasoning_effort"] = "low";
-                    sentReasoningEffort = true;
+                    if (isExplainOrSummarize)
+                    {
+                        body["reasoning_effort"] = "low";
+                        sentReasoningEffort = true;
+                        sentReasoningEffortValue = "low";
+                    }
+                    else if (normAct == "translate" && PromptEngine.IsSingleItemDesktopDirectScene(scene))
+                    {
+                        body["reasoning_effort"] = zeroOrLowEffort;
+                        sentReasoningEffort = true;
+                        sentReasoningEffortValue = zeroOrLowEffort;
+                    }
                 }
                 return;
             }
@@ -236,8 +277,10 @@ namespace MarginDesktop.Core
                 {
                     if (!omitReasoningEffort)
                     {
-                        body["reasoning_effort"] = "low";
+                        string eff = isExplainOrSummarize ? "low" : zeroOrLowEffort;
+                        body["reasoning_effort"] = eff;
                         sentReasoningEffort = true;
+                        sentReasoningEffortValue = eff;
                     }
                 }
                 else if (isQwen)
@@ -255,6 +298,20 @@ namespace MarginDesktop.Core
 
             if (string.Equals(mode, "enabled", StringComparison.OrdinalIgnoreCase))
             {
+                // On single-item desktop translate (selection/ocr/quick), still prefer "none" (or "low" on explain/summarize)
+                // while keeping "medium" for batch webpage mode!
+                if (isOpenAiReasoning && PromptEngine.IsSingleItemDesktopDirectScene(scene))
+                {
+                    if (!omitReasoningEffort)
+                    {
+                        string eff = isExplainOrSummarize ? "low" : zeroOrLowEffort;
+                        body["reasoning_effort"] = eff;
+                        sentReasoningEffort = true;
+                        sentReasoningEffortValue = eff;
+                    }
+                    return;
+                }
+
                 if (isZhipu)
                 {
                     var t = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -267,6 +324,7 @@ namespace MarginDesktop.Core
                     {
                         body["reasoning_effort"] = "medium";
                         sentReasoningEffort = true;
+                        sentReasoningEffortValue = "medium";
                     }
                 }
                 else if (isQwen)
@@ -295,9 +353,11 @@ namespace MarginDesktop.Core
             HttpClient client = customClient ?? SharedHttpClient;
             string model = !string.IsNullOrWhiteSpace(p.ModelOverride) ? p.ModelOverride : p.Provider.Model;
             bool sentReasoningEffort;
+            string sentReasoningVal;
             var body = BuildOpenAiRequestBody(
-                p.Provider, model, p.Scene, p.SystemPrompt, p.UserPrompt, p.ImageDataUrl,
-                p.EffectiveTemperature, p.OmitReasoningEffort, p.Stream, out sentReasoningEffort);
+                p.Provider, model, p.Scene, p.Action ?? "translate", p.SystemPrompt, p.UserPrompt, p.ImageDataUrl,
+                p.EffectiveTemperature, p.OmitReasoningEffort, p.DisallowReasoningEffortNone, p.Stream,
+                out sentReasoningEffort, out sentReasoningVal);
 
             string jsonPayload = JsonHelper.SerializeCompact(body);
 

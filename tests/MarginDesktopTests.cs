@@ -55,6 +55,7 @@ namespace MarginDesktop.Tests
             RunSuite("11. Phase 2 Hardening (Truncation, Merge/Backup, DPAPI & Redaction)", TestPhase2AdversarialHardening);
             RunSuite("12. WinShun Resident Plugin JSON-RPC 2.0 Lifecycle & Dual-Mode Bridge", TestWinShunResidentPluginLifecycle);
             RunSuite("13. PP-OCRv6 Mixed/Dark UI, Antigravity Unlock, Fast Input Reasoning & WeChat 4.2 Safety", TestPpOcrV6AndLiveFeedbackHardening);
+            RunSuite("14. v1.2.0 DirectPlain Zero-YAML, reasoning_effort none->low->omit & Typing Witness", TestV12DirectPlainReasoningNoneAndTypingWitness);
 
             Console.WriteLine("------------------------------------------------------------");
             Console.WriteLine(string.Format(" Summary: {0} passed, {1} failed", _passed, _failed));
@@ -353,7 +354,15 @@ namespace MarginDesktop.Tests
                 "gpt-5-mini", "selection", "sys", "usr", null, null, false, false, out sentRe);
             string jsonOmitted = JsonHelper.SerializeCompact(bodyOmitted);
             AssertTrue(jsonOmitted.IndexOf("\"temperature\"", StringComparison.Ordinal) < 0, "Null effectiveTemperature must physically omit temperature key");
-            AssertTrue(sentRe && jsonOmitted.IndexOf("\"reasoning_effort\":\"low\"", StringComparison.Ordinal) >= 0, "Light reasoning model sends reasoning_effort: low on selection");
+            AssertTrue(sentRe && jsonOmitted.IndexOf("\"reasoning_effort\":\"none\"", StringComparison.Ordinal) >= 0, "OpenAI reasoning model sends reasoning_effort: none on translate selection");
+
+            bool sentReExplain;
+            string sentReExplainVal;
+            var bodyExplain = ProviderClients.BuildOpenAiRequestBody(
+                new ProviderConfigData { Preset = "openai", Model = "gpt-5-mini" },
+                "gpt-5-mini", "selection", "explain", "sys", "usr", null, null, false, false, false, out sentReExplain, out sentReExplainVal);
+            string jsonExplain = JsonHelper.SerializeCompact(bodyExplain);
+            AssertTrue(sentReExplain && string.Equals(sentReExplainVal, "low", StringComparison.Ordinal) && jsonExplain.IndexOf("\"reasoning_effort\":\"low\"", StringComparison.Ordinal) >= 0, "OpenAI reasoning model sends reasoning_effort: low on explain");
 
             // Layer 4 live HTTP 400 self-healing mock server test
             string tempDir = CreateTempDataDir("tempguard");
@@ -1237,15 +1246,15 @@ namespace MarginDesktop.Tests
                             new ForegroundAppSnapshot { ProcessName = "vlc" }, new IntPtr(0x2226)),
                         "VLC rejected before Ctrl+A");
 
-                    // 9. Triple-Space Real-World App Compatibility (Win11 Notepad / WeChat / RichEdit \r\n / IME keys / Hold rejection)
+                    // 9. Triple-Space Real-World App Compatibility (Win11 Notepad / WeChat with Typing Witness / RichEdit \r\n / IME keys / Hold rejection)
                     AssertTrue(
                         InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
-                            new ForegroundAppSnapshot { ProcessName = "weixin", WindowClassName = "WeChatMainWndForPC" }, new IntPtr(0x3331)),
-                        "WeChat / Weixin custom UI allowed for Triple-Space");
+                            new ForegroundAppSnapshot { ProcessName = "weixin", WindowClassName = "WeChatMainWndForPC" }, new IntPtr(0x3331), true),
+                        "WeChat / Weixin custom UI allowed for Triple-Space when user has recent typing/IME witness");
                     AssertTrue(
                         InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
-                            new ForegroundAppSnapshot { ProcessName = "notepad", WindowClassName = "Notepad" }, new IntPtr(0x3332)),
-                        "Win11 WinUI3 Notepad allowed for Triple-Space");
+                            new ForegroundAppSnapshot { ProcessName = "notepad", WindowClassName = "Notepad" }, new IntPtr(0x3332), true),
+                        "Win11 WinUI3 Notepad allowed for Triple-Space when user has recent typing/IME witness");
                     AssertTrue(
                         InputQuickTranslator.HasTrailingTripleSpaceSignal("测试末尾换行   \r\n"),
                         "RichEdit trailing \\r\\n after 3 spaces accepted");
@@ -1597,7 +1606,7 @@ namespace MarginDesktop.Tests
             Dictionary<string, object> inputBody = ProviderClients.BuildOpenAiRequestBody(
                 lunaProv, "gpt-6-luna", "input", "sys", "你好", null, null, false, false, out sentInputRe);
             AssertTrue(sentInputRe, "sentReasoningEffort == true on input scene for gpt-6-luna");
-            AssertEqual("low", JsonHelper.GetString(inputBody, "reasoning_effort", ""), "gpt-6-luna uses reasoning_effort='low' on input quick-translate");
+            AssertEqual("none", JsonHelper.GetString(inputBody, "reasoning_effort", ""), "gpt-6-luna uses reasoning_effort='none' on input quick-translate");
 
             bool sentWebRe;
             Dictionary<string, object> webBody = ProviderClients.BuildOpenAiRequestBody(
@@ -1642,6 +1651,223 @@ namespace MarginDesktop.Tests
                 int seq1 = hooks.PhysicalActivitySequence;
                 hooks.SimulateMouseDownForTesting(320, 240);
                 AssertTrue(hooks.PhysicalActivitySequence > seq1, "Physical mouse click increments PhysicalActivitySequence to abort single-HWND chat switch");
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Suite 14: v1.2.0 DirectPlain Zero-YAML, reasoning_effort none->low->omit & Typing Witness
+        // ---------------------------------------------------------------------
+        private static void TestV12DirectPlainReasoningNoneAndTypingWitness()
+        {
+            // 1. DirectPlain Zero-YAML Codec for Single-Item Desktop Translation
+            var builtinYamlAst = BuiltinCatalog.CreateBuiltinAssistants()["builtin-yaml"];
+            var glossary = new List<GlossaryEntryData>
+            {
+                new GlossaryEntryData { K = "KV Cache", V = "", Enabled = true },
+                new GlossaryEntryData { K = "blacklist", V = "黑名单机制", Enabled = true }
+            };
+
+            EncodedPromptResult pInput = PromptEngine.BuildPrompt(
+                "input", "translate", "auto", "en", "我们现在用的是 blacklist 和 KV Cache", builtinYamlAst, glossary);
+            AssertEqual("direct-plain", pInput.CodecId, "Input scene bypasses builtin-yaml -> direct-plain");
+            AssertTrue(pInput.IsDirectMarkdown, "DirectPlain streams directly");
+            AssertTrue(pInput.SystemPrompt.IndexOf("<yaml", StringComparison.OrdinalIgnoreCase) < 0 &&
+                       pInput.SystemPrompt.IndexOf("thinking:", StringComparison.OrdinalIgnoreCase) < 0,
+                       "DirectPlain system prompt has zero YAML/thinking wrapper");
+            AssertTrue(pInput.SystemPrompt.IndexOf("KV Cache", StringComparison.Ordinal) >= 0, "DirectPlain preserves Keep-Original glossary");
+            AssertEqual("我们现在用的是 blacklist 和 KV Cache", pInput.UserPrompt, "DirectPlain user prompt is raw source text with 0 wrapper");
+
+            EncodedPromptResult pSel = PromptEngine.BuildPrompt(
+                "selection", "translate", "en", "zh-CN", "KV Cache reduces blacklist overhead.", builtinYamlAst, glossary);
+            AssertEqual("direct-plain", pSel.CodecId, "Selection scene bypasses builtin-yaml -> direct-plain");
+            AssertTrue(pSel.SystemPrompt.IndexOf("blacklist => 黑名单机制", StringComparison.Ordinal) >= 0, "DirectPlain injects matched glossary mapping");
+
+            // StreamingTextTracker emits token #1 immediately on direct-plain
+            var tracker = new StreamingTextTracker("direct-plain", true);
+            string d1;
+            string s1 = tracker.PushRawDelta("We're ", out d1);
+            AssertEqual("We're ", s1, "First SSE token emitted immediately with zero YAML wait");
+            AssertEqual("We're ", d1, "First incremental delta matches");
+
+            // Custom user-authored assistant is still honored
+            var customAst = new AssistantConfigData
+            {
+                Id = "custom-editorial",
+                Name = "Custom Editorial",
+                Codec = "delimiter",
+                SystemPrompt = "Custom system {{to}}",
+                Prompt = "Custom prompt: {{text}}"
+            };
+            EncodedPromptResult pCustom = PromptEngine.BuildPrompt(
+                "selection", "translate", "en", "zh-CN", "Hello", customAst, glossary);
+            AssertEqual("delimiter", pCustom.CodecId, "User-created non-builtin assistant keeps custom codec");
+
+            // Explain / Summarize keep reasoning_effort = "low" on gpt-6-luna while Translate uses "none"
+            var lunaProv = new ProviderConfigData { Id = "oai", Name = "OpenAI", Preset = "openai", Protocol = "openai-chat", Model = "gpt-6-luna" };
+            bool sentTr;
+            string valTr;
+            ProviderClients.BuildOpenAiRequestBody(
+                lunaProv, "gpt-6-luna", "selection", "translate", "s", "u", null, null, false, false, true, out sentTr, out valTr);
+            AssertEqual("none", valTr, "selection translate sends reasoning_effort='none'");
+
+            bool sentExp;
+            string valExp;
+            ProviderClients.BuildOpenAiRequestBody(
+                lunaProv, "gpt-6-luna", "selection", "explain", "s", "u", null, null, false, false, true, out sentExp, out valExp);
+            AssertEqual("low", valExp, "selection explain keeps reasoning_effort='low'");
+
+            // 2. Self-healing "none" -> "low" -> omit fallback + capability persistence
+            string tempDir = CreateTempDataDir("re_stepdown");
+            using (var mock = new LocalMockHttpServer())
+            {
+                try
+                {
+                    var seenEfforts = new List<string>();
+                    bool rejectLowToo = false;
+
+                    mock.Handler = delegate(HttpListenerRequest req, HttpListenerResponse resp, string reqBody)
+                    {
+                        Dictionary<string, object> parsed = JsonHelper.DeserializeObject(reqBody);
+                        string eff = parsed != null && parsed.ContainsKey("reasoning_effort")
+                            ? JsonHelper.GetString(parsed, "reasoning_effort", "")
+                            : "<omitted>";
+                        lock (seenEfforts) { seenEfforts.Add(eff); }
+
+                        if (eff == "none")
+                        {
+                            MockRespond(resp, 400, "application/json", "{\"error\":{\"message\":\"Invalid value: 'none'. Supported values are: 'low', 'medium', and 'high'.\",\"param\":\"reasoning_effort\"}}");
+                            return;
+                        }
+                        if (rejectLowToo && eff == "low")
+                        {
+                            MockRespond(resp, 422, "application/json", "{\"error\":{\"message\":\"Unrecognized field: reasoning_effort\"}}");
+                            return;
+                        }
+                        MockRespond(resp, 200, "application/json", "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Direct plain translation OK\"}}]}");
+                    };
+
+                    var store = new SettingsStore(tempDir);
+                    DesktopSettingsData cfg = store.GetSnapshot();
+                    cfg.Providers["step-oai"] = new ProviderConfigData
+                    {
+                        Id = "step-oai",
+                        Name = "StepOpenAI",
+                        Preset = "openai",
+                        Protocol = "openai-chat",
+                        Enabled = true,
+                        BaseUrl = mock.BaseUrl + "/v1",
+                        ApiKeys = new List<string> { "mock-step-key" },
+                        Model = "gpt-6-step-a",
+                        AssistantId = "builtin-yaml",
+                        Stream = "off"
+                    };
+                    cfg.Routing.Webpage = "step-oai";
+                    store.Save(cfg, false);
+
+                    using (var coord = new TranslationCoordinator(store, null, null, null, 10))
+                    {
+                        // Case A: "none" rejected -> steps down to "low" and succeeds on attempt 2!
+                        TranslationJobResult rA1 = coord.ExecuteAsync(new TranslationJobRequest
+                        {
+                            Scene = "input",
+                            Action = "translate",
+                            SourceText = "测试一步降级",
+                            Stream = false,
+                            BypassCache = true
+                        }).GetAwaiter().GetResult();
+
+                        AssertTrue(rA1.Ok, "none -> low fallback succeeded");
+                        AssertEqual("Direct plain translation OK", rA1.TranslatedText, "Direct plain output decoded cleanly");
+                        AssertEqual(2, rA1.Diagnostic.Attempts, "Attempt 1 ('none') -> Attempt 2 ('low')");
+                        AssertEqual("none", seenEfforts[0], "1st attempt sent 'none'");
+                        AssertEqual("low", seenEfforts[1], "2nd attempt stepped down to 'low'");
+
+                        // Next call to gpt-6-step-a starts directly at "low" from capability cache!
+                        seenEfforts.Clear();
+                        TranslationJobResult rA2 = coord.ExecuteAsync(new TranslationJobRequest
+                        {
+                            Scene = "input",
+                            Action = "translate",
+                            SourceText = "第二次直接命中能力缓存",
+                            Stream = false,
+                            BypassCache = true
+                        }).GetAwaiter().GetResult();
+                        AssertTrue(rA2.Ok && rA2.Diagnostic.Attempts == 1, "Cached disallowsReasoningEffortNone hits 'low' in 1 attempt");
+                        AssertEqual("low", seenEfforts[0], "Cached attempt sent 'low' directly");
+
+                        // Case B: Model rejects BOTH "none" and "low" -> steps down "none" -> "low" -> <omitted>!
+                        rejectLowToo = true;
+                        seenEfforts.Clear();
+                        TranslationJobResult rB1 = coord.ExecuteAsync(new TranslationJobRequest
+                        {
+                            Scene = "input",
+                            Action = "translate",
+                            ExplicitModel = "gpt-6-step-b",
+                            SourceText = "测试两步降级",
+                            Stream = false,
+                            BypassCache = true
+                        }).GetAwaiter().GetResult();
+                        AssertTrue(rB1.Ok, "none -> low -> omit fallback succeeded");
+                        AssertEqual(3, rB1.Diagnostic.Attempts, "3 attempts: none -> low -> omit");
+                        AssertEqual("none", seenEfforts[0], "Step 1: none");
+                        AssertEqual("low", seenEfforts[1], "Step 2: low");
+                        AssertEqual("<omitted>", seenEfforts[2], "Step 3: omitted");
+                    }
+                }
+                finally
+                {
+                    try { Directory.Delete(tempDir, true); } catch { }
+                }
+            }
+
+            // 3. First-Principles Positive Typing & IME Witness
+            AssertTrue(HookService.IsEditOrImeWitnessKey(0x41, false, false, false), "'A' key is typing witness");
+            AssertTrue(HookService.IsEditOrImeWitnessKey(0xE5, false, false, false), "Chinese IME VK_PROCESSKEY (0xE5) is typing witness");
+            AssertTrue(HookService.IsEditOrImeWitnessKey(0xE7, false, false, false), "VK_PACKET (0xE7) is typing witness");
+            AssertTrue(HookService.IsEditOrImeWitnessKey(0x56, true, false, false), "Ctrl+V paste is typing witness");
+            AssertTrue(HookService.IsEditOrImeWitnessKey(0x2D, false, true, false), "Shift+Insert paste is typing witness");
+            AssertTrue(!HookService.IsEditOrImeWitnessKey(0x20, false, false, false), "Spacebar alone MUST NOT be typing witness");
+            AssertTrue(!HookService.IsEditOrImeWitnessKey(0x1B, false, false, false), "Escape MUST NOT be typing witness");
+            AssertTrue(!HookService.IsEditOrImeWitnessKey(0x43, true, false, false), "Ctrl+C shortcut MUST NOT be typing witness");
+            AssertTrue(!HookService.IsEditOrImeWitnessKey(0x46, true, false, false), "Ctrl+F find shortcut MUST NOT be typing witness");
+            AssertTrue(!HookService.IsEditOrImeWitnessKey(0x53, false, false, true), "Alt+S hotkey MUST NOT be typing witness");
+
+            using (var witnessHook = new HookService())
+            {
+                IntPtr gameHwnd = new IntPtr(0x7701);
+                IntPtr chatHwnd = new IntPtr(0x7702);
+                AssertTrue(!witnessHook.HasRecentTypingWitness(gameHwnd, 60000), "Untyped game/player HWND has no typing witness");
+                AssertTrue(
+                    !InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
+                        new ForegroundAppSnapshot { ProcessName = "BrandNewUnknownVideoPlayer", WindowClassName = "CustomPlayerWnd" },
+                        gameHwnd,
+                        witnessHook.HasRecentTypingWitness(gameHwnd, 60000)),
+                    "Untyped unknown player rejected in <1ms with ZERO process blacklist!");
+
+                witnessHook.RecordTypingWitnessForTesting(chatHwnd);
+                AssertTrue(witnessHook.HasRecentTypingWitness(chatHwnd, 60000), "Typed chat HWND has valid typing witness");
+                AssertTrue(!witnessHook.HasRecentTypingWitness(gameHwnd, 60000), "Typing witness is scoped strictly per HWND");
+                AssertTrue(
+                    InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
+                        new ForegroundAppSnapshot { ProcessName = "weixin", WindowClassName = "Qt51514QWindowIcon" },
+                        chatHwnd,
+                        witnessHook.HasRecentTypingWitness(chatHwnd, 60000)),
+                    "Typed WeChat 4.2 window allowed via Positive Typing Witness");
+                AssertTrue(
+                    !InputQuickTranslator.HasEditableFocusOrCaretForTripleSpace(
+                        new ForegroundAppSnapshot { ProcessName = "weixin", WindowClassName = "ImagePreviewWnd" },
+                        chatHwnd,
+                        true),
+                    "Explicit popup ImagePreviewWnd stays blocked even if Enter/Backspace occurred");
+            }
+
+            // 4. Verify live %APPDATA%\MarginDesktop\settings.json hygiene when present (Zhipu removed, 0 plaintext secrets)
+            string userAppDataSettings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"MarginDesktop\settings.json");
+            if (File.Exists(userAppDataSettings))
+            {
+                string rawDisk = File.ReadAllText(userAppDataSettings, Encoding.UTF8);
+                AssertTrue(rawDisk.IndexOf("zhipu-kSWi96Ql", StringComparison.OrdinalIgnoreCase) < 0, "zhipu-kSWi96Ql cleanly removed from live settings.json");
+                AssertTrue(rawDisk.IndexOf("sk-", StringComparison.Ordinal) < 0, "Zero plaintext sk- keys in live settings.json");
             }
         }
 

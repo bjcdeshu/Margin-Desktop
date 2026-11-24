@@ -278,6 +278,7 @@ namespace MarginDesktop.Core
                     {
                         SupportsTemperature = rec.SupportsTemperature,
                         SupportsReasoningEffort = rec.SupportsReasoningEffort,
+                        DisallowsReasoningEffortNone = rec.DisallowsReasoningEffortNone,
                         LearnedFromStatus = rec.LearnedFromStatus,
                         UpdatedAt = rec.UpdatedAt
                     };
@@ -290,7 +291,8 @@ namespace MarginDesktop.Core
             string capabilityKey,
             bool? supportsTemperature,
             bool? supportsReasoningEffort,
-            int learnedFromStatus)
+            int learnedFromStatus,
+            bool? disallowsReasoningEffortNone = null)
         {
             if (string.IsNullOrWhiteSpace(capabilityKey))
             {
@@ -311,6 +313,10 @@ namespace MarginDesktop.Core
                 if (supportsReasoningEffort.HasValue)
                 {
                     rec.SupportsReasoningEffort = supportsReasoningEffort.Value;
+                }
+                if (disallowsReasoningEffortNone.HasValue)
+                {
+                    rec.DisallowsReasoningEffortNone = disallowsReasoningEffortNone.Value;
                 }
                 rec.LearnedFromStatus = learnedFromStatus;
                 rec.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -772,6 +778,10 @@ namespace MarginDesktop.Core
                     {
                         rec.SupportsReasoningEffort = (bool)recDict["supportsReasoningEffort"];
                     }
+                    if (recDict.ContainsKey("disallowsReasoningEffortNone") && recDict["disallowsReasoningEffortNone"] is bool)
+                    {
+                        rec.DisallowsReasoningEffortNone = (bool)recDict["disallowsReasoningEffortNone"];
+                    }
                     if (recDict.ContainsKey("learnedFromStatus"))
                     {
                         rec.LearnedFromStatus = JsonHelper.GetInt(recDict, "learnedFromStatus", 400);
@@ -796,6 +806,7 @@ namespace MarginDesktop.Core
                     var r = new Dictionary<string, object>(StringComparer.Ordinal);
                     if (kv.Value.SupportsTemperature.HasValue) r["supportsTemperature"] = kv.Value.SupportsTemperature.Value;
                     if (kv.Value.SupportsReasoningEffort.HasValue) r["supportsReasoningEffort"] = kv.Value.SupportsReasoningEffort.Value;
+                    if (kv.Value.DisallowsReasoningEffortNone.HasValue) r["disallowsReasoningEffortNone"] = kv.Value.DisallowsReasoningEffortNone.Value;
                     if (kv.Value.LearnedFromStatus.HasValue) r["learnedFromStatus"] = kv.Value.LearnedFromStatus.Value;
                     r["updatedAt"] = kv.Value.UpdatedAt;
                     outDict[kv.Key] = r;

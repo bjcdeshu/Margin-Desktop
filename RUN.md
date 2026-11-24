@@ -23,7 +23,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Mar
 
 ## 3. 作为 Win顺 (`WinShun`) 原生常驻插件打包与安装（推荐）
 
-执行打包与安装脚本即可生成 `dist\margin.desktop-1.0.0.wsplugin` 并一键安装到 `%LOCALAPPDATA%\WinShun\plugins\margin.desktop\`（同时自动关闭旧独立托盘进程，确保零重复托盘与零快捷键冲突）：
+执行打包与安装脚本即可生成 `dist\margin.desktop-1.2.0.wsplugin` 并一键安装到 `%LOCALAPPDATA%\WinShun\plugins\margin.desktop\`（同时自动关闭旧独立托盘进程，确保零重复托盘与零快捷键冲突）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Margin-Desktop\scripts\package-winshun.ps1 -Install
@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Mar
 | **`Ctrl + Alt + T`** | **快捷翻译窗口**（自动识别新复制的剪贴板文字或图片） | **始终可用** |
 | **`Alt + D`** | **划词直译**（跳过浮条，直接弹出译文卡片） | 自动礼让浏览器原生地址栏快捷键 |
 | **`Alt + I`** | **输入框显式原位译写**（微型胶囊提示，`Esc`/点击即取消，保留 `Ctrl+Z` 撤销栈） | 自动礼让浏览器端 Margin 扩展 |
-| **连按三次空格** | **桌面输入框极速译写**（支持微信 4.2 与 Antigravity/Cursor 对话框；终端/密码框/全屏游戏自动禁用） | 自动礼让浏览器端 Margin 扩展 |
+| **连按三次空格** | **桌面输入框极速译写**（正向击键/IME 见证防误触 + DirectPlain 零 YAML 流式直译；终端/密码框/长代码自动安全避让） | 自动礼让浏览器端 Margin 扩展 |
 | **鼠标划词** | **Quiet Paper 悬浮工具条**（翻译 / 解释 / 总结，不抢焦点） | 自动礼让浏览器端 Margin 扩展 |
 
 ---
@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Mar
 
 ## 7. 全量自动化验证
 
-运行以下命令可执行完整的编译、**13 组核心单元/集成测试**（含本地 Mock 服务 4 层 Temperature 自愈、429 多 Key 轮询、DPAPI 磁盘零明文扫描、术语保护与缓存精准失效、`PP-OCRv6` 中英数混排与深色 UI 识别零剪贴板污染、Antigravity 对话框解锁与微信 4.2 安全粘贴、以及 **WinShun 常驻插件 JSON-RPC 2.0 全生命周期集成测试**）、UI 离线截图渲染及真实常驻进程内存/`--quit` 退出审计：
+运行以下命令可执行完整的编译、**14 组核心单元/集成测试**（含本地 Mock 服务 4 层 Temperature 自愈、`DirectPlain` 零 YAML 直译协议与 `reasoning_effort: "none" → "low" → omit` 阶梯自愈、429 多 Key 轮询、DPAPI 磁盘零明文扫描、术语保护与缓存精准失效、`PP-OCRv6` 中英数混排与深色 UI 识别零剪贴板污染、正向击键/IME 见证防误触与微信 4.2 安全粘贴、以及 **WinShun 常驻插件 JSON-RPC 2.0 全生命周期集成测试**）、UI 离线截图渲染及真实常驻进程内存/`--quit` 退出审计：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\workspace\Antigravity\Margin-Desktop\scripts\verify.ps1

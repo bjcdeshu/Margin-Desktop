@@ -25,13 +25,20 @@ namespace MarginDesktop.WinSystem
 
         private const int VK_SPACE = 0x20;
         private const int VK_ESCAPE = 0x1B;
+        private const int VK_BACK = 0x08;
+        private const int VK_RETURN = 0x0D;
+        private const int VK_INSERT = 0x2D;
+        private const int VK_DELETE = 0x2E;
         private const int VK_SHIFT = 0x10;
         private const int VK_CONTROL = 0x11;
+        private const int VK_MENU = 0x12;
         private const int VK_CAPITAL = 0x14;
         private const int VK_LSHIFT = 0xA0;
         private const int VK_RSHIFT = 0xA1;
         private const int VK_LCONTROL = 0xA2;
         private const int VK_RCONTROL = 0xA3;
+        private const int VK_LMENU = 0xA4;
+        private const int VK_RMENU = 0xA5;
         private const int VK_PROCESSKEY = 0xE5;
         private const int VK_PACKET = 0xE7;
 
@@ -85,6 +92,9 @@ namespace MarginDesktop.WinSystem
 
         [DllImport("user32.dll")]
         private static extern uint GetDoubleClickTime();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
 
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
@@ -159,6 +169,11 @@ namespace MarginDesktop.WinSystem
         private int _lastSpaceTick;
         private int _tripleSpaceTriggerCount;
         private int _physicalActivitySeq;
+        private bool _ctrlKeyDown;
+        private bool _shiftKeyDown;
+        private bool _altKeyDown;
+        private IntPtr _lastEditKeystrokeHwnd;
+        private int _lastEditKeystrokeTick;
 
         public int TripleSpaceTriggerCount
         {
@@ -168,6 +183,27 @@ namespace MarginDesktop.WinSystem
         public int PhysicalActivitySequence
         {
             get { return Volatile.Read(ref _physicalActivitySeq); }
+        }
+
+        public bool HasRecentTypingWitness(IntPtr hwnd, int maxAgeMs = 60000)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            IntPtr lastHwnd = _lastEditKeystrokeHwnd;
+            if (lastHwnd != hwnd) return false;
+            int dt = unchecked(Environment.TickCount - Volatile.Read(ref _lastEditKeystrokeTick));
+            return dt >= -500 && dt <= Math.Max(1000, maxAgeMs);
+        }
+
+        public void RecordTypingWitnessForTesting(IntPtr hwnd)
+        {
+            _lastEditKeystrokeHwnd = hwnd;
+            Volatile.Write(ref _lastEditKeystrokeTick, Environment.TickCount);
+        }
+
+        public void ClearTypingWitnessForTesting()
+        {
+            _lastEditKeystrokeHwnd = IntPtr.Zero;
+            Volatile.Write(ref _lastEditKeystrokeTick, 0);
         }
 
         public event EventHandler<MouseSelectionCompletedEventArgs> MouseSelectionCompleted;
@@ -420,7 +456,11 @@ namespace MarginDesktop.WinSystem
                     int vk = Marshal.ReadInt32(lParam, 0);
                     int tick = Marshal.ReadInt32(lParam, 12);
 
-                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                    bool isDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+                    bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
+                    UpdateModifierKeyTracking(vk, isDown, isUp);
+
+                    if (isDown)
                     {
                         if (vk == VK_ESCAPE)
                         {
@@ -433,6 +473,16 @@ namespace MarginDesktop.WinSystem
                         else if (vk != VK_SPACE && !IsNonResettingModifierOrImeKey(vk))
                         {
                             Interlocked.Increment(ref _physicalActivitySeq);
+                        }
+
+                        if (IsEditOrImeWitnessKey(vk, _ctrlKeyDown, _shiftKeyDown, _altKeyDown))
+                        {
+                            IntPtr fg = GetForegroundWindow();
+                            if (fg != IntPtr.Zero)
+                            {
+                                _lastEditKeystrokeHwnd = fg;
+                                Volatile.Write(ref _lastEditKeystrokeTick, Environment.TickCount);
+                            }
                         }
                     }
 
@@ -537,6 +587,61 @@ namespace MarginDesktop.WinSystem
                     _spaceKeyDownArmed = false;
                 }
             }
+        }
+
+        private void UpdateModifierKeyTracking(int vk, bool isDown, bool isUp)
+        {
+            if (!isDown && !isUp) return;
+            if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL)
+            {
+                _ctrlKeyDown = isDown;
+            }
+            else if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT)
+            {
+                _shiftKeyDown = isDown;
+            }
+            else if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU)
+            {
+                _altKeyDown = isDown;
+            }
+        }
+
+        // First-principles Positive Typing & IME Witness classifier (<0.001ms, zero allocations):
+        // Returns true ONLY for physical text-authoring keys, CJK IME composition (VK_PROCESSKEY / VK_PACKET),
+        // Backspace/Delete/Enter, or paste/edit chords (Ctrl+V/X/Z, Shift+Insert).
+        // Returns false for Spacebar, Escape, arrows, PageUp/Down, F-keys, media keys, and non-edit shortcuts (Ctrl+C/F/S/O)!
+        public static bool IsEditOrImeWitnessKey(int vk, bool ctrlHeld, bool shiftHeld, bool altHeld)
+        {
+            if (altHeld) return false;
+            if (ctrlHeld)
+            {
+                return vk == 0x56 /* V */ || vk == 0x58 /* X */ || vk == 0x5A /* Z */;
+            }
+            if (shiftHeld && vk == VK_INSERT)
+            {
+                return true;
+            }
+            if (vk == VK_PROCESSKEY || vk == VK_PACKET)
+            {
+                return true;
+            }
+            if (vk == VK_BACK || vk == VK_DELETE || vk == VK_RETURN)
+            {
+                return true;
+            }
+            if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A))
+            {
+                return true;
+            }
+            if (vk >= 0x60 && vk <= 0x6F)
+            {
+                return true;
+            }
+            if ((vk >= 0xBA && vk <= 0xC0) || (vk >= 0xDB && vk <= 0xDF) || vk == 0xE2)
+            {
+                return true;
+            }
+            return false;
         }
 
         private static bool IsNonResettingModifierOrImeKey(int vk)

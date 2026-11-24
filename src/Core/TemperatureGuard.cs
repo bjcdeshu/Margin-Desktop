@@ -32,6 +32,14 @@ namespace MarginDesktop.Core
             @"\breasoning[_\s-]?effort\b|\breasoningEffort\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private static readonly Regex UnsupportedParameterReasoningEffortRe = new Regex(
+            @"(?:unsupported|unknown|unrecognized)[_\s-]?parameter['"":\s]+(?:reasoning_effort|reasoningEffort)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex InvalidNoneValueErrorRe = new Regex(
+            @"['""]none['""]|invalid[_\s-]?value|supported\s+values",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public static bool IsStrictTemperatureModel(string model)
         {
             if (string.IsNullOrWhiteSpace(model))
@@ -190,6 +198,40 @@ namespace MarginDesktop.Core
                 return false;
             }
             return UnsupportedReasoningEffortErrorRe.IsMatch(errorBodyText ?? "");
+        }
+
+        // Returns "downgrade-to-low", "omit", or null when HTTP 400/422 is unrelated to reasoning_effort.
+        public static string ClassifyReasoningEffortRetryStep(
+            int httpStatus,
+            string errorBodyText,
+            string sentEffortValue)
+        {
+            if (string.IsNullOrEmpty(sentEffortValue))
+            {
+                return null;
+            }
+            if (httpStatus != 400 && httpStatus != 422)
+            {
+                return null;
+            }
+            string body = errorBodyText ?? "";
+            if (!UnsupportedReasoningEffortErrorRe.IsMatch(body))
+            {
+                return null;
+            }
+
+            if (string.Equals(sentEffortValue, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                // If endpoint explicitly says the parameter reasoning_effort itself is unknown/unsupported (and not 'none' invalid value),
+                // omit directly in 1 step; otherwise step down "none" -> "low"!
+                if (UnsupportedParameterReasoningEffortRe.IsMatch(body) && !InvalidNoneValueErrorRe.IsMatch(body))
+                {
+                    return "omit";
+                }
+                return "downgrade-to-low";
+            }
+
+            return "omit";
         }
 
         public static bool ShouldStripTemperatureAndRetry(
