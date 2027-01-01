@@ -224,6 +224,23 @@ mod platform {
             }
         }
         fn snapshot(&self) -> io::Result<ClipboardSnapshot> {
+            let mut id = 0;
+            Self::snapshot_with(
+                || unsafe {
+                    SetLastError(0);
+                    id = EnumClipboardFormats(id);
+                    if id == 0 && GetLastError() != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok((id != 0).then_some(id))
+                },
+                |id| self.read(id),
+            )
+        }
+        fn snapshot_with(
+            mut next: impl FnMut() -> io::Result<Option<u32>>,
+            read: impl Fn(u32) -> Option<Vec<u8>>,
+        ) -> io::Result<ClipboardSnapshot> {
             let allowed = [
                 UNICODE,
                 1,
@@ -238,24 +255,19 @@ mod platform {
             let markers = markers();
             let mut formats = vec![];
             let mut unknown = false;
-            let mut id = 0;
+            let mut had_user_format = false;
             let mut total = 0;
-            loop {
-                unsafe {
-                    SetLastError(0);
-                    id = EnumClipboardFormats(id);
-                }
-                if id == 0 {
-                    if unsafe { GetLastError() } != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    break;
-                }
+            while let Some(id) = next()? {
                 if markers.contains(&id) {
                     continue;
                 }
+                had_user_format = true;
                 if allowed.contains(&id) {
-                    let data = self.read(id).ok_or(io::ErrorKind::InvalidData)?;
+                    // A delayed or oversized companion must not invalidate a usable snapshot.
+                    let Some(data) = read(id) else {
+                        unknown = true;
+                        continue;
+                    };
                     total += data.len();
                     if total > MAX * 2 {
                         return Err(io::ErrorKind::FileTooLarge.into());
@@ -265,7 +277,7 @@ mod platform {
                     unknown = true;
                 }
             }
-            if formats.is_empty() && unsafe { CountClipboardFormats() } > 0 {
+            if formats.is_empty() && had_user_format {
                 return Err(io::ErrorKind::Unsupported.into());
             }
             Ok(ClipboardSnapshot {
@@ -611,6 +623,32 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn snapshot_distinguishes_empty_marker_only_and_exotic() {
+            for ids in [vec![], markers().to_vec()] {
+                let mut ids = ids.into_iter();
+                let snap = Open::snapshot_with(|| Ok(ids.next()), |_| unreachable!()).unwrap();
+                assert!(snap.formats.is_empty() && !snap.has_uncloned_formats);
+            }
+            for id in [format("Object Descriptor"), UNICODE] {
+                let mut ids = markers().into_iter().chain([id]);
+                let err = Open::snapshot_with(|| Ok(ids.next()), |_| None)
+                    .err()
+                    .unwrap();
+                assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            }
+        }
+        #[test]
+        fn snapshot_keeps_text_and_images_despite_unreadable_secondary() {
+            for id in [UNICODE, format("PNG"), DIB, DIBV5, format("HTML Format")] {
+                let mut ids = [format("Rich Text Format"), id, 2].into_iter();
+                let snap =
+                    Open::snapshot_with(|| Ok(ids.next()), |n| (n == id).then_some(vec![1, 2]))
+                        .unwrap();
+                assert!(snap.has_uncloned_formats);
+                assert_eq!(snap.formats, [(id, vec![1, 2])]);
+            }
+        }
         #[test]
         fn sta_jobs_have_one_owner_and_reject_stale_target() {
             let a = worker(|owner| Ok(owner as usize)).unwrap();

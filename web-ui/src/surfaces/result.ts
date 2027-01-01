@@ -9,7 +9,7 @@ import type {
 } from '../shared/contract';
 import { actButton, flashButton, iconButton, toast } from '../shared/controls';
 import { h, isEditable, safeImageSrc, setText, show } from '../shared/dom';
-import { LANGS, fmtMs, langLabel } from '../shared/format';
+import { fmtMs, languageOptions, targetLangLabel } from '../shared/format';
 import { createGlossaryPopover } from '../shared/glossary-popover';
 import { icon, swapIcon, type IconName } from '../shared/icons';
 import { newRunId } from '../shared/ipc';
@@ -25,6 +25,7 @@ interface RunState {
   action: TranslationAction;
   sourceText: string;
   targetLang: string;
+  resolvedTargetLang: string | null;
   ocrBadge: string | null;
   imageToken: string | null;
   imageDataUrl: string | null;
@@ -72,6 +73,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     action: 'translate',
     sourceText: '',
     targetLang: 'zh-CN',
+    resolvedTargetLang: null,
     ocrBadge: null,
     imageToken: null,
     imageDataUrl: null,
@@ -95,7 +97,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   const titleIcon = h('span', { class: 'rc-title-ic' }, icon('translate'));
   const titleText = h('span', { text: '划词直译' });
   const badge = h('span', { class: 'mtag', attrs: { title: '本地识别引擎与耗时' } });
-  const langValue = h('b', { text: langLabel(st.targetLang) });
+  const langValue = h('b');
   const langBtn = h(
     'button',
     {
@@ -109,11 +111,12 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
           }
           openMenu(
             langBtn,
-            LANGS.map((l) => ({ value: l.code, label: l.label, hint: l.code })),
+            languageOptions('target'),
             st.targetLang,
             (code) => {
               st.targetLang = code;
-              setText(langValue, langLabel(code));
+              st.resolvedTargetLang = null;
+              setText(langValue, targetLangLabel(code));
               if (st.sourceText.trim()) rerun({ bypassCache: false });
             },
             { align: 'end', minWidth: 168 },
@@ -245,7 +248,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     if (!st.sourceText.trim() && !st.imageToken) return;
     if ((st.status === 'streaming' || st.status === 'pending') && st.runId) ctx.send({ type: 'cancelRun', runId: st.runId });
     const runId = newRunId();
-    beginLocal(runId);
+    beginRun(runId);
     ctx.send({
       type: 'runTranslate',
       runId,
@@ -265,7 +268,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     if ((st.status === 'streaming' || st.status === 'pending') && st.runId) ctx.send({ type: 'cancelRun', runId: st.runId });
     const runId = newRunId();
     st.scene = 'vision';
-    beginLocal(runId);
+    beginRun(runId);
     ctx.send({
       type: 'runTranslate',
       runId,
@@ -280,8 +283,9 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     });
   }
 
-  function beginLocal(runId: string): void {
+  function beginRun(runId: string): void {
     st.runId = runId;
+    st.resolvedTargetLang = null;
     st.status = 'pending';
     st.text = '';
     st.error = null;
@@ -293,7 +297,6 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   }
 
   function onStarted(m: ResultRunStartedMsg): void {
-    st.runId = m.runId;
     st.scene = m.scene;
     st.action = m.action;
     st.sourceText = m.sourceText ?? '';
@@ -304,18 +307,11 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     st.imageWidth = m.imageWidth ?? null;
     st.imageHeight = m.imageHeight ?? null;
     st.canVision = !!m.canVision;
-    st.status = 'pending';
-    st.text = '';
-    st.error = null;
-    st.failoverFrom = null;
-    st.fallbackNote = null;
-    st.elapsedMs = null;
-    st.cached = false;
     st.providerLabel = '';
     // OCR results open by default so the recognised text can be verified;
     // plain selections start collapsed (the user just read that text).
     if (!srcTouched) setSrcOpen(m.scene === 'region-ocr' || m.scene === 'vision' || !!m.imageDataUrl);
-    render();
+    beginRun(m.runId);
   }
 
   function render(): void {
@@ -324,7 +320,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     swapIcon(titleIcon, t.icon);
     setText(badge, st.ocrBadge ?? '');
     show(badge, !!st.ocrBadge);
-    setText(langValue, langLabel(st.targetLang));
+    setText(langValue, targetLangLabel(st.resolvedTargetLang || st.targetLang));
 
     // source
     const hasSource = !!st.sourceText.trim() || !!st.imageDataUrl;
@@ -433,6 +429,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
         case 'resultRunCompleted':
           if (msg.runId !== st.runId) return;
           st.status = 'done';
+          st.resolvedTargetLang = msg.resolvedTargetLang ?? null;
           st.text = msg.translatedText ?? '';
           st.providerLabel = msg.providerLabel ?? st.providerLabel;
           st.failoverFrom = msg.failoverFrom ?? null;

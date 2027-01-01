@@ -9,7 +9,86 @@ use margin_win32::{
     uia::{self, FocusedElement},
 };
 
+#[path = "diag.rs"]
+mod diag;
+use diag::{Extract, InputLog, Stage};
+
 const VK_ESCAPE: u32 = 0x1b;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommitError {
+    Cancelled,
+    FocusChanged,
+    UnsafeTarget,
+    ClipboardBusy,
+    ClipboardExotic,
+    PasteFailed,
+    EmptyResult,
+}
+impl CommitError {
+    fn clipboard(kind: io::ErrorKind, cancelled: bool) -> Self {
+        if cancelled {
+            return Self::Cancelled;
+        }
+        match kind {
+            io::ErrorKind::PermissionDenied => Self::FocusChanged,
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Self::ClipboardBusy,
+            io::ErrorKind::Unsupported | io::ErrorKind::FileTooLarge => Self::ClipboardExotic,
+            _ => Self::PasteFailed,
+        }
+    }
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Cancelled => "已取消",
+            Self::FocusChanged => "焦点已变",
+            Self::UnsafeTarget => "目标不可编辑",
+            Self::ClipboardBusy => "剪贴板占用",
+            Self::ClipboardExotic => "剪贴板格式不支持",
+            Self::PasteFailed => "粘贴失败",
+            Self::EmptyResult => "译文不完整",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ReadSkip {
+    Cancelled,
+    FocusChanged,
+    NotEditable,
+    Clipboard(CommitError),
+    CopyFailed,
+    MissingSignal,
+    Empty,
+    TooLong,
+    CodeBuffer,
+}
+
+fn translation_hint(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::Cancelled => "已取消",
+        ErrorCode::Timeout => "请求超时",
+        ErrorCode::ProviderCooling => "通道冷却中",
+        ErrorCode::AuthDenied => "认证失败",
+        ErrorCode::RateLimited => "请求过于频繁",
+        ErrorCode::Network => "网络异常",
+        ErrorCode::NoProvider => "未配置通道",
+        _ => "通道异常",
+    }
+}
+
+fn input_pill(anchor: PhysicalPoint, mode: InputPillMode, hint: Option<&str>) -> Overlay {
+    Overlay::ShowInputPill {
+        anchor,
+        mode,
+        text: String::new(), // NativeOverlay supplies the localized label for each mode.
+        key_hint: hint.map(str::to_owned),
+        auto_dismiss_ms: match mode {
+            InputPillMode::Done => Some(2400),
+            InputPillMode::Error => Some(3200),
+            _ => None,
+        },
+    }
+}
 
 // The result HWND doesn't activate, so its web view may never receive Escape.
 fn escape_card(
@@ -243,16 +322,8 @@ impl Host {
             let _ = self.overlay.send(Overlay::HideInputPill);
         }
     }
-    fn pill(&self, anchor: PhysicalPoint, mode: InputPillMode) {
-        let auto_dismiss_ms = (mode == InputPillMode::Done).then_some(2400);
-        // NativeOverlay supplies the localized text/key pair and exact 26-DIP layout per mode.
-        let _ = self.overlay.send(Overlay::ShowInputPill {
-            anchor,
-            mode,
-            text: String::new(),
-            key_hint: None,
-            auto_dismiss_ms,
-        });
+    fn pill(&self, anchor: PhysicalPoint, mode: InputPillMode, hint: Option<&str>) {
+        let _ = self.overlay.send(input_pill(anchor, mode, hint));
     }
     fn input_start(&mut self, fg: Foreground, triple: bool, witness: bool, point: PhysicalPoint) {
         let trigger = if triple {
@@ -267,22 +338,42 @@ impl Host {
         let token = CancellationToken::new();
         self.input = Some(token.clone());
         let bus = self.bus.clone();
+        let mut log = InputLog::new(self.store.local_dir(), triple, &fg.process_name);
         self.tasks.spawn_blocking(move || {
             // Give the editor one message cycle for the final key-up/IME commit.
             thread::sleep(Duration::from_millis(35));
-            let Some(draft) = Draft::read(&fg, triple, witness, point, &token) else {
-                return;
+            let draft = match Draft::read(&fg, triple, witness, point, &token, &mut log) {
+                Ok(draft) => draft,
+                Err(reason) => {
+                    log.record(Stage::ReadSkip(reason));
+                    if let ReadSkip::Clipboard(error) = reason {
+                        bus.post(move |h| {
+                            if !token.is_cancelled() && foreground::snapshot().hwnd == fg.hwnd {
+                                h.pill(point, InputPillMode::Error, Some(error.hint()));
+                            }
+                        });
+                    }
+                    return;
+                }
             };
             bus.post(move |h| {
                 if !token.is_cancelled() && foreground::snapshot().hwnd == draft.hwnd {
-                    h.translate_input(draft, token);
+                    h.translate_input(draft, token, log);
+                } else {
+                    let reason = if token.is_cancelled() {
+                        ReadSkip::Cancelled
+                    } else {
+                        ReadSkip::FocusChanged
+                    };
+                    h.tasks
+                        .spawn_blocking(move || log.record(Stage::ReadSkip(reason)));
                 }
             });
         });
     }
-    fn translate_input(&self, draft: Draft, token: CancellationToken) {
+    fn translate_input(&self, draft: Draft, token: CancellationToken, log: InputLog) {
         let anchor = draft.anchor;
-        self.pill(anchor, InputPillMode::Translating);
+        self.pill(anchor, InputPillMode::Translating, None);
         let mut r = self.request(Scene::Input, draft.text.clone());
         r.target_lang = margin_core::resolve_bidirectional_target(
             &draft.text,
@@ -298,41 +389,43 @@ impl Host {
                 let cancel = stream.clone();
                 events.post(move |h| {
                     if !cancel.is_cancelled() {
-                        h.pill(anchor, InputPillMode::Failover);
+                        h.pill(anchor, InputPillMode::Failover, None);
                     }
                 });
             }
         });
         self.tasks.spawn(async move {
             let result = engine.translate(r, token.clone(), Some(delta)).await;
-            if token.is_cancelled() {
-                return;
-            }
-            let mut ok = false;
-            if let Ok(t) = result {
-                if t.failover_from.is_some() {
+            let (stage, hint) = match result {
+                Err(e) => (Stage::TranslateErr(e.code), Some(translation_hint(e.code))),
+                Ok(t) => {
+                    if t.failover_from.is_some() {
+                        let cancel = token.clone();
+                        bus.post(move |h| {
+                            if !cancel.is_cancelled() {
+                                h.pill(anchor, InputPillMode::Failover, None);
+                            }
+                        });
+                    }
                     let cancel = token.clone();
-                    bus.post(move |h| {
-                        if !cancel.is_cancelled() {
-                            h.pill(anchor, InputPillMode::Failover);
-                        }
-                    });
+                    match tokio::task::spawn_blocking(move || draft.commit(t, cancel))
+                        .await
+                        .unwrap_or(Err(CommitError::PasteFailed))
+                    {
+                        Ok(()) => (Stage::Success, None),
+                        Err(e) => (Stage::CommitErr(e), Some(e.hint())),
+                    }
                 }
-                let cancel = token.clone();
-                ok = tokio::task::spawn_blocking(move || draft.commit(t, cancel))
-                    .await
-                    .unwrap_or(false);
-            }
+            };
+            tokio::task::spawn_blocking(move || log.record(stage));
             bus.post(move |h| {
                 if !token.is_cancelled() {
-                    h.pill(
-                        anchor,
-                        if ok {
-                            InputPillMode::Done
-                        } else {
-                            InputPillMode::Error
-                        },
-                    );
+                    let mode = if hint.is_some() {
+                        InputPillMode::Error
+                    } else {
+                        InputPillMode::Done
+                    };
+                    h.pill(anchor, mode, hint);
                     h.changed();
                 }
             });
@@ -344,8 +437,6 @@ struct Draft {
     hwnd: isize,
     anchor: PhysicalPoint,
     text: String,
-    focus_class: Option<String>,
-    original: Option<String>,
 }
 impl Draft {
     fn read(
@@ -354,10 +445,14 @@ impl Draft {
         witness: bool,
         point: PhysicalPoint,
         cancel: &CancellationToken,
-    ) -> Option<Self> {
+        log: &mut InputLog,
+    ) -> Result<Self, ReadSkip> {
         let hwnd = fg.hwnd;
-        if cancel.is_cancelled() || foreground::snapshot().hwnd != hwnd {
-            return None;
+        if cancel.is_cancelled() {
+            return Err(ReadSkip::Cancelled);
+        }
+        if foreground::snapshot().hwnd != hwnd {
+            return Err(ReadSkip::FocusChanged);
         }
         let focus = uia::focused_element().ok();
         let context = ForegroundContext {
@@ -367,10 +462,14 @@ impl Draft {
             integrated_terminal: focus.as_ref().is_some_and(integrated_terminal),
             ..Default::default()
         };
-        if !context.editable(focus.as_ref().map(|f| f.is_editable), witness)
-            || cancel.is_cancelled()
-        {
-            return None;
+        if cancel.is_cancelled() {
+            return Err(ReadSkip::Cancelled);
+        }
+        if !context.editable(
+            focus.as_ref().and_then(FocusedElement::editable_hint),
+            witness,
+        ) {
+            return Err(ReadSkip::NotEditable);
         }
         let anchor = focus
             .as_ref()
@@ -378,71 +477,194 @@ impl Draft {
             .or_else(foreground::caret_rect)
             .map(corner)
             .unwrap_or(point);
-        let focus_class = focus.as_ref().map(|f| f.class_name.clone());
-        let original = focus.and_then(|f| f.value).filter(|v| !v.is_empty());
-        let raw = original.clone().or_else(|| {
-            let cancel = cancel.clone();
-            clipboard::extract_input_via_copy(hwnd, move || cancel.is_cancelled()).ok()
-        })?;
-        let text = if triple {
-            strip_and_verify_triple_space_draft(&raw)?
-        } else {
-            raw.trim()
-        };
-        if text.is_empty()
-            || text.len() > 65536
-            || should_abort_ide_code_buffer(&fg.process_name, text)
-        {
-            return None;
-        }
-        Some(Self {
-            hwnd,
-            anchor,
-            text: text.into(),
-            focus_class,
-            original,
-        })
-    }
-    fn commit(self, result: TranslationResult, cancel: CancellationToken) -> bool {
-        if cancel.is_cancelled()
-            || result.partial
-            || result.translated_text.trim().is_empty()
-            || foreground::snapshot().hwnd != self.hwnd
-        {
-            return false;
-        }
-        // A tab or edit control can change without changing the enclosing HWND.
-        match uia::focused_element() {
-            Ok(f)
-                if f.is_password
-                    || !f.is_editable
-                    || integrated_terminal(&f)
-                    || self
-                        .focus_class
-                        .as_ref()
-                        .is_some_and(|c| *c != f.class_name)
-                    || (self.original.is_some() && self.original != f.value) =>
-            {
-                return false
+        // Some providers trim the UIA value. As in v1, retry via copy, but never
+        // accept a triple-space draft unless one of the reads has the signal.
+        let clean = |raw: &str| {
+            if triple {
+                strip_and_verify_triple_space_draft(raw).map(str::to_owned)
+            } else {
+                Some(raw.trim().to_owned()).filter(|v| !v.is_empty())
             }
-            Err(_) if self.focus_class.is_some() => return false,
-            _ => (),
+        };
+        let text = if let Some(text) = focus
+            .as_ref()
+            .and_then(|f| f.value.as_deref())
+            .and_then(clean)
+        {
+            text
+        } else {
+            log.method = Extract::Clipboard;
+            let token = cancel.clone();
+            let raw = clipboard::extract_input_via_copy(hwnd, move || token.is_cancelled())
+                .map_err(
+                    |e| match CommitError::clipboard(e.kind(), cancel.is_cancelled()) {
+                        CommitError::Cancelled => ReadSkip::Cancelled,
+                        CommitError::FocusChanged => ReadSkip::FocusChanged,
+                        CommitError::PasteFailed => ReadSkip::CopyFailed,
+                        other => ReadSkip::Clipboard(other),
+                    },
+                )?;
+            clean(&raw).ok_or(if triple {
+                ReadSkip::MissingSignal
+            } else {
+                ReadSkip::Empty
+            })?
+        };
+        if text.len() > 65536 {
+            return Err(ReadSkip::TooLong);
         }
-        !cancel.is_cancelled()
-            && foreground::snapshot().hwnd == self.hwnd
-            && clipboard::safe_input_replace(
-                &result.translated_text,
-                self.hwnd,
-                clipboard::DEFAULT_SETTLE_MS,
-                move || cancel.is_cancelled(),
-            )
-            .is_ok()
+        if should_abort_ide_code_buffer(&fg.process_name, &text) {
+            return Err(ReadSkip::CodeBuffer);
+        }
+        log.record(Stage::Translating);
+        Ok(Self { hwnd, anchor, text })
+    }
+
+    fn verify_commit(
+        &self,
+        cancelled: bool,
+        partial: bool,
+        translated: &str,
+        hwnd: isize,
+        focus: impl FnOnce() -> io::Result<FocusedElement>,
+    ) -> Result<(), CommitError> {
+        if cancelled {
+            return Err(CommitError::Cancelled);
+        }
+        if partial || translated.trim().is_empty() {
+            return Err(CommitError::EmptyResult);
+        }
+        if hwnd != self.hwnd {
+            return Err(CommitError::FocusChanged);
+        }
+        // Physical input already cancels the token. Only explicit unsafe UIA
+        // evidence vetoes the commit, never a timeout, class change or normalized value.
+        if focus().is_ok_and(|f| f.editable_hint() == Some(false) || integrated_terminal(&f)) {
+            return Err(CommitError::UnsafeTarget);
+        }
+        Ok(())
+    }
+    fn commit(
+        self,
+        result: TranslationResult,
+        cancel: CancellationToken,
+    ) -> Result<(), CommitError> {
+        self.verify_commit(
+            cancel.is_cancelled(),
+            result.partial,
+            &result.translated_text,
+            foreground::snapshot().hwnd,
+            uia::focused_element,
+        )?;
+        // The UIA probe can take 350 ms. Recheck before staging and inside the clipboard STA.
+        if cancel.is_cancelled() {
+            return Err(CommitError::Cancelled);
+        }
+        if foreground::snapshot().hwnd != self.hwnd {
+            return Err(CommitError::FocusChanged);
+        }
+        let token = cancel.clone();
+        clipboard::safe_input_replace(
+            &result.translated_text,
+            self.hwnd,
+            clipboard::DEFAULT_SETTLE_MS,
+            move || token.is_cancelled(),
+        )
+        .map_err(|e| CommitError::clipboard(e.kind(), cancel.is_cancelled()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_policy_only_rejects_explicit_unsafe_focus() {
+        let d = Draft {
+            hwnd: 7,
+            anchor: PhysicalPoint { x: 0, y: 0 },
+            text: "original".into(),
+        };
+        let check = |focus| d.verify_commit(false, false, "ok", 7, || focus);
+        assert_eq!(check(Err(io::ErrorKind::TimedOut.into())), Ok(()));
+        let custom = FocusedElement {
+            is_enabled: true,
+            class_name: "DifferentPane".into(),
+            value: Some("normalized".into()),
+            ..Default::default()
+        };
+        assert_eq!(check(Ok(custom.clone())), Ok(()));
+        for f in [
+            FocusedElement {
+                is_password: true,
+                ..custom.clone()
+            },
+            FocusedElement {
+                is_enabled: false,
+                ..custom.clone()
+            },
+            FocusedElement {
+                is_read_only: true,
+                ..custom.clone()
+            },
+            FocusedElement {
+                is_non_text_control: true,
+                ..custom.clone()
+            },
+            FocusedElement {
+                class_name: "xterm".into(),
+                ..custom
+            },
+        ] {
+            assert_eq!(check(Ok(f)), Err(CommitError::UnsafeTarget));
+        }
+        for (cancelled, partial, text, hwnd, why) in [
+            (true, false, "ok", 7, CommitError::Cancelled),
+            (false, true, "part", 7, CommitError::EmptyResult),
+            (false, false, "  ", 7, CommitError::EmptyResult),
+            (false, false, "ok", 8, CommitError::FocusChanged),
+        ] {
+            assert_eq!(
+                d.verify_commit(cancelled, partial, text, hwnd, || panic!(
+                    "must not query UIA"
+                )),
+                Err(why)
+            );
+        }
+    }
+
+    #[test]
+    fn error_pill_has_safe_reason_and_expires() {
+        for (kind, expected) in [
+            (io::ErrorKind::WouldBlock, CommitError::ClipboardBusy),
+            (io::ErrorKind::Unsupported, CommitError::ClipboardExotic),
+            (io::ErrorKind::PermissionDenied, CommitError::FocusChanged),
+            (io::ErrorKind::Other, CommitError::PasteFailed),
+        ] {
+            assert_eq!(CommitError::clipboard(kind, false), expected);
+        }
+        assert_eq!(
+            CommitError::clipboard(io::ErrorKind::Interrupted, true),
+            CommitError::Cancelled
+        );
+        for (hint, expected) in [
+            (CommitError::ClipboardBusy.hint(), "剪贴板占用"),
+            (CommitError::FocusChanged.hint(), "焦点已变"),
+            (translation_hint(ErrorCode::Timeout), "请求超时"),
+            (translation_hint(ErrorCode::ProviderCooling), "通道冷却中"),
+            (translation_hint(ErrorCode::AuthDenied), "认证失败"),
+            (translation_hint(ErrorCode::Internal), "通道异常"),
+        ] {
+            let pill = input_pill(
+                PhysicalPoint { x: 0, y: 0 },
+                InputPillMode::Error,
+                Some(hint),
+            );
+            assert!(
+                matches!(pill, Overlay::ShowInputPill { key_hint: Some(s), auto_dismiss_ms: Some(3200), .. } if s == expected)
+            );
+        }
+    }
 
     #[test]
     fn escape_cancels_card_generation_but_not_quick_or_pin() {

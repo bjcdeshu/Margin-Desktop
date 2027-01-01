@@ -982,6 +982,12 @@ pub enum HostToWebMessage {
         failover_from: Option<String>,
         #[serde(rename = "fallbackNote")]
         fallback_note: Option<String>,
+        #[serde(
+            rename = "resolvedTargetLang",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        resolved_target_lang: Option<String>,
     },
     ResultRunFailed {
         #[serde(rename = "runId")]
@@ -1153,6 +1159,24 @@ mod tests {
         assert!(json.contains("\"scene\":\"quick-window\""));
         let back: WebToHostMessage = serde_json::from_str(&json).unwrap();
         assert_eq!(back, msg);
+    }
+
+    #[test]
+    fn completed_target_is_additive_on_the_wire() {
+        let mut wire = serde_json::json!({"type":"resultRunCompleted", "runId":"r1",
+            "translatedText":"hello", "providerLabel":"test", "elapsedMs":1, "cached":false,
+            "failoverFrom":null, "fallbackNote":null});
+        for target in [None, Some("en")] {
+            if let Some(lang) = target {
+                wire["resolvedTargetLang"] = lang.into();
+            }
+            let msg: HostToWebMessage = serde_json::from_value(wire.clone()).unwrap();
+            assert!(
+                matches!(&msg, HostToWebMessage::ResultRunCompleted {resolved_target_lang, ..}
+                if resolved_target_lang.as_deref() == target)
+            );
+            assert_eq!(serde_json::to_value(msg).unwrap(), wire);
+        }
     }
 
     #[test]

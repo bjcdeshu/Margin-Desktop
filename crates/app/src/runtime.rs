@@ -299,8 +299,9 @@ impl Host {
     }
     fn show(&mut self, id: SurfaceId, anchor: Option<PhysicalRect>) {
         self.visible.insert(id);
-        let _ = self.ui.send(UiCommand::Show(id, anchor));
+        // Supply the persisted override before WebView2 paints its initial background.
         self.theme(id);
+        let _ = self.ui.send(UiCommand::Show(id, anchor));
     }
     fn push(&self, id: SurfaceId, msg: Out) {
         if self.visible.contains(&id) {

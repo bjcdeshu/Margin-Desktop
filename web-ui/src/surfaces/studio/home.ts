@@ -258,12 +258,15 @@ export function createHomePanel(env: StudioEnv): Panel {
     );
 
     const t = s.todayStats;
+    const otherRuns = Math.max(0, t.totalRuns - t.selectionRuns - t.inputRuns);
+    const breakdown = h('div', { class: 'k-s' }, '划词 ', h('b', { text: fmtCount(t.selectionRuns) }), ' · 输入 ', h('b', { text: fmtCount(t.inputRuns) }));
+    if (otherRuns > 0) breakdown.append(' · 快翻 ', h('b', { text: fmtCount(otherRuns) }));
     const avg = splitMs(t.avgLatencyMs);
     const scale = t.avgLatencyMs !== null && t.avgLatencyMs !== undefined
       ? h('div', { class: 'scale', attrs: { title: '绿色 < 1.5s · 琥珀 < 2.5s · 红色更慢' } }, h('i', { style: { left: `${Math.min(97, (t.avgLatencyMs / 4000) * 100)}%` } }))
       : null;
     kpis.replaceChildren(
-      kpi('译写次数', bigNumber(fmtCount(t.totalRuns)), h('div', { class: 'k-s' }, '划词 ', h('b', { text: fmtCount(t.selectionRuns) }), ' · 输入 ', h('b', { text: fmtCount(t.inputRuns) }))),
+      kpi('译写次数', bigNumber(fmtCount(t.totalRuns)), breakdown),
       kpi(
         '平均响应',
         avg ? bigNumber(avg.value, avg.unit) : bigNumber('—'),

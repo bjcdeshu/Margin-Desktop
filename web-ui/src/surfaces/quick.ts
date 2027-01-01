@@ -1,7 +1,7 @@
 import type { ErrorCode, HostToWebMessage, QuickInitSnapshotMsg, SurfaceContext, SurfaceController } from '../shared/contract';
 import { actButton, flashButton, iconButton, kbd, toast } from '../shared/controls';
 import { h, safeImageSrc, setText, show } from '../shared/dom';
-import { LANGS, fmtMs, langLabel } from '../shared/format';
+import { fmtMs, inferAutoTargetLang, langLabel, languageOptions, targetLangLabel } from '../shared/format';
 import { createGlossaryPopover } from '../shared/glossary-popover';
 import { icon } from '../shared/icons';
 import { newRunId } from '../shared/ipc';
@@ -58,6 +58,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   let pasteSeq = 0;
   const run = {
     runId: null as string | null,
+    resolvedTargetLang: null as string | null,
     status: 'idle' as Status,
     text: '',
     providerLabel: '',
@@ -201,10 +202,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
       closeMenus();
       return;
     }
-    const items = (which === 'source' ? [{ value: 'auto', label: '自动检测', hint: 'auto' }] : []).concat(
-      LANGS.map((l) => ({ value: l.code, label: l.label, hint: l.code })),
-    );
-    openMenu(anchor, items, which === 'source' ? sourceLang : targetLang, (code) => {
+    openMenu(anchor, languageOptions(which), which === 'source' ? sourceLang : targetLang, (code) => {
       if (which === 'source') sourceLang = code;
       else targetLang = code;
       paintLangs();
@@ -213,26 +211,24 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
 
   function swapLangs(): void {
     const prevSource = sourceLang;
-    sourceLang = targetLang;
-    targetLang = prevSource === 'auto' ? (targetLang.toLowerCase().startsWith('zh') ? 'en' : 'zh-CN') : prevSource;
+    sourceLang = targetLang === 'auto' ? run.resolvedTargetLang || 'en' : targetLang;
+    targetLang = prevSource === 'auto' ? (sourceLang.toLowerCase().startsWith('zh') ? 'en' : 'zh-CN') : prevSource;
     swapped = !swapped;
     swapBtn.classList.toggle('flip', swapped);
     // Move a finished translation back into the editor for round-tripping.
     if (run.status === 'done' && run.text.trim()) {
       input.value = run.text;
-      run.status = 'idle';
-      run.text = '';
-      run.runId = null;
+      resetOutput();
       updateCount();
     }
-    paintLangs();
     renderOut();
   }
 
   function paintLangs(): void {
     setText(srcLabel, langLabel(sourceLang));
-    setText(tgtLabel, langLabel(targetLang));
-    setText(outLang, langLabel(targetLang));
+    setText(tgtLabel, targetLangLabel(targetLang));
+    const output = targetLang === 'auto' ? run.resolvedTargetLang : targetLang;
+    setText(outLang, output ? langLabel(output) : '智能双语');
   }
 
   function updateCount(): void {
@@ -240,6 +236,28 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     setText(count, n.toLocaleString('en-US'));
     counter.classList.toggle('over', n > SOFT_LIMIT);
     goBtn.disabled = !input.value.trim() && !attachment?.token;
+  }
+
+  function resetOutput(): void {
+    run.runId = null;
+    run.resolvedTargetLang = null;
+    run.status = 'idle';
+    run.text = '';
+    run.providerLabel = '';
+    run.error = null;
+    run.failoverFrom = null;
+    run.fallbackNote = null;
+    run.elapsedMs = null;
+    run.cached = false;
+    run.lastRequest = null;
+  }
+
+  function beginRun(runId: string, text: string, useVision: boolean): void {
+    resetOutput();
+    run.runId = runId;
+    run.status = 'pending';
+    run.resolvedTargetLang = targetLang === 'auto' ? inferAutoTargetLang(text) : null;
+    run.lastRequest = { text, useVision };
   }
 
   function translate(opts: { bypassCache?: boolean; useVision?: boolean } = {}): void {
@@ -251,15 +269,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     }
     if ((run.status === 'pending' || run.status === 'streaming') && run.runId) ctx.send({ type: 'cancelRun', runId: run.runId });
     const runId = newRunId();
-    run.runId = runId;
-    run.status = 'pending';
-    run.text = '';
-    run.error = null;
-    run.failoverFrom = null;
-    run.fallbackNote = null;
-    run.elapsedMs = null;
-    run.cached = false;
-    run.lastRequest = { text, useVision };
+    beginRun(runId, text, useVision);
     ctx.send({
       type: 'runTranslate',
       runId,
@@ -280,10 +290,16 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     else ctx.send({ type: 'triggerRegionCapture' });
   }
 
+  function finishCancellation(): void {
+    run.runId = null;
+    run.status = run.text ? 'done' : 'idle';
+    if (!run.text) run.resolvedTargetLang = null;
+  }
+
   function cancel(): boolean {
     if ((run.status === 'pending' || run.status === 'streaming') && run.runId) {
       ctx.send({ type: 'cancelRun', runId: run.runId });
-      run.status = run.text ? 'done' : 'idle';
+      finishCancellation();
       renderOut();
       return true;
     }
@@ -299,9 +315,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     input.value = '';
     if (attachment) removeAttachment();
     cancel();
-    run.status = 'idle';
-    run.text = '';
-    run.runId = null;
+    resetOutput();
     updateCount();
     renderOut();
     input.focus();
@@ -380,6 +394,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   }
 
   function renderOut(): void {
+    paintLangs();
     const waiting = run.status === 'pending' || (run.status === 'streaming' && !run.text);
     show(empty, run.status === 'idle');
     show(skel, waiting);
@@ -431,7 +446,6 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
       pasteSeq += 1;
       attachment = null;
     }
-    paintLangs();
     renderAttachment();
     updateCount();
     renderOut();
@@ -478,7 +492,6 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   };
   document.addEventListener('keydown', onKey);
 
-  paintLangs();
   renderAttachment();
   updateCount();
   renderOut();
@@ -494,19 +507,13 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
         case 'resultRunStarted':
           // Host-initiated run (e.g. region capture routed into QuickTranslate).
           if (msg.runId !== run.runId) {
-            run.runId = msg.runId;
-            run.lastRequest = { text: msg.sourceText, useVision: msg.scene === 'vision' };
             if (msg.sourceText) input.value = msg.sourceText;
             if (msg.targetLang) targetLang = msg.targetLang;
             canVision = !!msg.canVision;
-            paintLangs();
+            beginRun(msg.runId, msg.sourceText, msg.scene === 'vision');
             updateCount();
+            renderOut();
           }
-          run.status = 'pending';
-          run.text = '';
-          run.error = null;
-          run.failoverFrom = null;
-          renderOut();
           break;
         case 'resultRunDelta':
           if (msg.runId !== run.runId || run.status === 'done' || run.status === 'error') return;
@@ -519,6 +526,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
         case 'resultRunCompleted':
           if (msg.runId !== run.runId) return;
           run.status = 'done';
+          if (msg.resolvedTargetLang && msg.resolvedTargetLang !== 'auto') run.resolvedTargetLang = msg.resolvedTargetLang;
           run.text = msg.translatedText ?? '';
           run.providerLabel = msg.providerLabel ?? run.providerLabel;
           run.failoverFrom = msg.failoverFrom ?? null;
@@ -529,7 +537,8 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
           break;
         case 'resultRunFailed':
           if (msg.runId !== run.runId) return;
-          run.status = msg.code === 'cancelled' ? (run.text ? 'done' : 'idle') : 'error';
+          if (msg.code === 'cancelled') finishCancellation();
+          else run.status = 'error';
           run.error = { code: msg.code, message: msg.message, retryable: msg.retryable };
           canVision = !!msg.canVision;
           renderOut();

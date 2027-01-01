@@ -88,6 +88,26 @@ function setup(panel?: string) {
 const visiblePanel = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('.panel')).find((p) => !p.hidden);
 
 describe('Margin Studio', () => {
+  it('labels the working set as current memory and explains the open Studio overhead', () => {
+    const t = setup();
+    t.ctl.handle(snapshot());
+    const label = byText(t.root, '.rail-foot span', '当前内存')!;
+    expect(label.title).toBe('控制台开启时包含界面开销；关闭后自动回落至约 15 MB 常驻');
+    expect(label.parentElement?.textContent).toContain('14.2 MB');
+  });
+
+  it.each([
+    [1, 0, 0, '划词 0 · 输入 0 · 快翻 1'],
+    [8, 2, 3, '划词 2 · 输入 3 · 快翻 3'],
+    [5, 2, 3, '划词 2 · 输入 3'],
+    [4, 2, 3, '划词 2 · 输入 3'],
+  ] as const)('breaks down %i total runs with %i selections and %i inputs', (totalRuns, selectionRuns, inputRuns, expected) => {
+    const t = setup();
+    const s = snapshot();
+    t.ctl.handle({ ...s, todayStats: { ...s.todayStats, totalRuns, selectionRuns, inputRuns } });
+    expect(byText(t.root, '.kpi', '译写次数')?.querySelector('.k-s')?.textContent).toBe(expected);
+  });
+
   it('shows a connecting state until the first snapshot', () => {
     const t = setup();
     expect(t.root.querySelector<HTMLElement>('.st-loading')!.hidden).toBe(false);

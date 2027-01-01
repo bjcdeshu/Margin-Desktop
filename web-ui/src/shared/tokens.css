@@ -30,12 +30,12 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #0a0c10;
+  --canvas: #0b0d12;
   --layer: #151821;
   --layer-2: #1a1e28;
   --layer-3: #232835;
-  --shell-pane: #12151c;
-  --win: #101218;
+  --shell-chrome: #13161e;
+  --shell-pane: #10131a;
   --text-1: #eceef3;
   --text-2: #aeb4c1;
   --text-3: #7c8393;
@@ -89,12 +89,12 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --canvas: #f4f5f9;
+  --canvas: #f7f8fb;
   --layer: #ffffff;
   --layer-2: #f9fafc;
   --layer-3: #edeff4;
   --shell-pane: #f4f5f9;
-  --win: #f8f9fb;
+  --shell-chrome: #f1f3f7;
   --text-1: #14171e;
   --text-2: #4a5163;
   --text-3: #737a8b;

@@ -13,21 +13,40 @@ fn ocr_scene(text: &str, opted_in: bool, can_vision: bool) -> Option<Scene> {
     }
 }
 
+pub(super) fn auto_target(target: &str) -> bool {
+    target.trim().is_empty() || target.trim().eq_ignore_ascii_case("auto")
+}
+
+pub(super) fn resolve_target(r: &mut TranslationRequest) {
+    if auto_target(&r.target_lang) {
+        // Empty (image-only Vision) has no language evidence and uses the primary target.
+        r.target_lang = margin_core::resolve_bidirectional_target(&r.source_text, "zh-CN", "en");
+    }
+}
+
+fn build_request(
+    settings: &DesktopSettings,
+    scene: Scene,
+    source_text: String,
+) -> TranslationRequest {
+    TranslationRequest {
+        run_id: image_store::token(),
+        scene,
+        action: TranslationAction::Translate,
+        source_text,
+        source_lang: settings.source_lang.clone(),
+        target_lang: settings.target_lang.clone(),
+        explicit_provider_id: None,
+        image_png_base64: None,
+        prefer_stream: true,
+        bypass_cache: false,
+        deadline_ms: None,
+    }
+}
+
 impl Host {
     pub(super) fn request(&self, scene: Scene, source_text: String) -> TranslationRequest {
-        TranslationRequest {
-            run_id: image_store::token(),
-            scene,
-            action: TranslationAction::Translate,
-            source_text,
-            source_lang: self.settings.source_lang.clone(),
-            target_lang: self.settings.target_lang.clone(),
-            explicit_provider_id: None,
-            image_png_base64: None,
-            prefer_stream: scene != Scene::Input,
-            bypass_cache: false,
-            deadline_ms: None,
-        }
+        build_request(&self.settings, scene, source_text)
     }
     fn can_vision(&self) -> bool {
         resolve_provider_for_scene(&self.settings, Scene::Vision, None).is_ok_and(|p| {
@@ -100,6 +119,7 @@ impl Host {
         self.images.clear(ResultCard);
         let mut r = self.request(Scene::Launcher, data.source);
         r.target_lang = data.target_lang;
+        resolve_target(&mut r);
         self.started(&r, None, None);
         if data.partial {
             self.translate(ResultCard, r, None);
@@ -108,6 +128,7 @@ impl Host {
                 ResultCard,
                 Out::ResultRunCompleted {
                     run_id: r.run_id,
+                    resolved_target_lang: Some(r.target_lang),
                     translated_text: data.translated,
                     provider_label: data.route,
                     elapsed_ms: 0,
@@ -124,6 +145,7 @@ impl Host {
         mut r: TranslationRequest,
         image_token: Option<String>,
     ) {
+        resolve_target(&mut r);
         let cancel = self.begin(id, &r.run_id);
         let png = if r.scene == Scene::Vision {
             let Some(image) = image_token
@@ -167,6 +189,7 @@ impl Host {
                 r.image_png_base64 = Some(STANDARD.encode(bytes));
             }
             let run_id = r.run_id.clone();
+            let resolved_target = r.target_lang.clone();
             let result = engine.translate(r, cancel.clone(), Some(callback)).await;
             bus.post(move |h| {
                 if cancel.is_cancelled() {
@@ -178,6 +201,7 @@ impl Host {
                         id,
                         Out::ResultRunCompleted {
                             run_id,
+                            resolved_target_lang: Some(resolved_target),
                             translated_text: t.translated_text,
                             provider_label: t.provider_label,
                             elapsed_ms: t.elapsed_ms,
@@ -356,6 +380,37 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn input_requests_prefer_streaming_but_keep_input_language_policy() {
+        let settings = margin_core::default_desktop_settings();
+        let r = build_request(&settings, Scene::Input, "hello".into());
+        assert!(r.prefer_stream);
+        assert_eq!(r.scene, Scene::Input);
+    }
+    #[test]
+    fn resolve_auto_for_every_text_scene_and_image_only_vision() {
+        let settings = margin_core::default_desktop_settings();
+        for scene in [
+            Scene::QuickWindow,
+            Scene::Selection,
+            Scene::Launcher,
+            Scene::RegionOcr,
+            Scene::Vision,
+        ] {
+            for (text, target, expected) in [
+                ("你好", " Auto ", "en"),
+                ("hello", "AUTO", "zh-CN"),
+                ("你好", "  ", "en"),
+                ("", "auto", "zh-CN"),
+                ("hello", "fr", "fr"),
+            ] {
+                let mut r = build_request(&settings, scene, text.into());
+                r.target_lang = target.into();
+                resolve_target(&mut r);
+                assert_eq!(r.target_lang, expected);
+            }
+        }
+    }
     #[test]
     fn quick_ignores_pre_start_and_unavailable_clipboards() {
         let mut seq = ClipboardSequence(42);

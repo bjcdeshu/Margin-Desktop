@@ -386,6 +386,53 @@ async fn http_400_422_self_healing_learns_and_remembers() {
 }
 
 #[tokio::test]
+async fn nonstreaming_ai_omits_stream_instead_of_sending_false() {
+    for protocol in [WireProtocol::OpenaiChat, WireProtocol::AnthropicMessages] {
+        let a = server(vec![if protocol == WireProtocol::OpenaiChat {
+            success()
+        } else {
+            reply(200, r#"{"content":[{"type":"text","text":"done"}]}"#)
+        }])
+        .await;
+        let mut s = settings(&a, None);
+        let p = s.providers.get_mut("a").unwrap();
+        p.protocol = protocol;
+        p.stream = StreamMode::Off;
+        let mut r = request();
+        r.prefer_stream = true;
+        TranslationCoordinator::new(s)
+            .translate(r, CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert!(a.body(0).get("stream").is_none());
+    }
+}
+
+#[tokio::test]
+async fn input_auto_stream_collects_the_full_result() {
+    let a = server(vec![sse(concat!(
+        r#"data: {"choices":[{"delta":{"content":"one"}}]}"#,
+        "\n\n",
+        r#"data: {"choices":[{"delta":{"content":"two"}}]}"#,
+        "\n\ndata: [DONE]\n\n"
+    ))])
+    .await;
+    let mut s = settings(&a, None);
+    s.routing.input = "a".into();
+    s.providers.get_mut("a").unwrap().stream = StreamMode::Auto;
+    let mut r = request();
+    r.scene = TranslationScene::Input;
+    r.prefer_stream = true;
+    let result = TranslationCoordinator::new(s)
+        .translate(r, CancellationToken::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(a.body(0)["stream"], true);
+    assert_eq!(result.translated_text, "onetwo");
+    assert!(!result.partial);
+}
+
+#[tokio::test]
 async fn openai_sse_utf8_streaming_and_cache() {
     let body="data: {\"choices\":[{\"delta\":{\"content\":\"完成\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"90%\"}}]}\n\ndata: [DONE]\n\n";
     let a = server(vec![sse(body)]).await;

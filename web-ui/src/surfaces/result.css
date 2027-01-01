@@ -1,6 +1,12 @@
-/* ResultCard · A-track optical chrome × B-track Quiet Paper body */
+/* ResultCard · Quiet Paper inset on the shared window chrome */
 .surface-result {
-  padding: 0 6px;
+  padding: 0 8px;
+}
+
+.rc-head .mtag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rc-head {

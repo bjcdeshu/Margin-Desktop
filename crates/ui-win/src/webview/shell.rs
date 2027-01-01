@@ -72,12 +72,31 @@ fn asset_response(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         .body(Cow::Borrowed(body))
         .unwrap()
 }
+// DWM uses COLORREF (BGR); WebView2 takes opaque RGBA.
+fn chrome_colors(dark: bool) -> (i32, (u8, u8, u8, u8)) {
+    if dark {
+        (0x00322B26, (19, 22, 30, 255))
+    } else {
+        (0x00DDD5CD, (242, 244, 248, 255))
+    }
+}
+fn initial_dark(pending: &[HostToWebMessage]) -> bool {
+    pending
+        .iter()
+        .rev()
+        .find_map(|msg| match msg {
+            HostToWebMessage::ThemeChanged { dark, .. } => Some(*dark),
+            _ => None,
+        })
+        .unwrap_or_else(is_system_dark_theme)
+}
 fn theme(hwnd: HWND, dark: bool) {
     unsafe {
         for (attr, value) in [
             (DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32),
             (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND),
-            (DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW),
+            (DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE),
+            (DWMWA_BORDER_COLOR, chrome_colors(dark).0),
         ] {
             DwmSetWindowAttribute(hwnd, attr as _, (&value as *const i32).cast(), 4);
         }
@@ -148,11 +167,12 @@ impl View {
         dir: PathBuf,
         id: SurfaceId,
         generation: u64,
+        dark: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let (name, w, h, mw, mh) = match id {
             SurfaceId::ResultCard => ("result-card", 470, 320, 380, 160),
             SurfaceId::QuickTranslate => ("quick-translate", 980, 500, 720, 420),
-            SurfaceId::Studio => ("studio", 1160, 700, 960, 620),
+            SurfaceId::Studio => ("studio", 1140, 740, 960, 640),
         };
         let card = id == SurfaceId::ResultCard;
         let window = WindowBuilder::new()
@@ -160,7 +180,6 @@ impl View {
             .with_visible(false)
             .with_focused(false)
             .with_decorations(false)
-            .with_transparent(true)
             .with_skip_taskbar(card)
             .with_resizable(!card)
             .with_inner_size(LogicalSize::new(w, h))
@@ -177,15 +196,15 @@ impl View {
                 );
             }
         }
-        theme(hwnd, is_system_dark_theme());
-        let url = format!("margin://app/index.html?surface={name}&generation={generation}&glass=1");
+        theme(hwnd, dark);
+        let url = format!("margin://app/index.html?surface={name}&generation={generation}");
         let origin = url.replacen("margin://", "https://margin.", 1);
         let source = origin.clone();
         let mut context = WebContext::new(Some(dir));
         let web = WebViewBuilder::with_web_context(&mut context)
             .with_visible(false)
             .with_focused(false)
-            .with_transparent(true)
+            .with_background_color(chrome_colors(dark).1)
             .with_custom_protocol("margin".into(), |_, req| asset_response(req))
             .with_https_scheme(true)
             .with_devtools(cfg!(debug_assertions))
@@ -275,7 +294,8 @@ impl View {
     }
     fn push(&mut self, msg: HostToWebMessage) -> io::Result<()> {
         if let HostToWebMessage::ThemeChanged { dark, .. } = &msg {
-            theme(self.hwnd(), *dark)
+            theme(self.hwnd(), *dark);
+            let _ = self.web.set_background_color(chrome_colors(*dark).1);
         }
         if !self.ready {
             // Deltas contain the entire translation so a cold controller needs only the last consecutive delta.
@@ -485,15 +505,17 @@ impl Shell {
                             state.views.entry(id)
                         {
                             let generation = state.lifecycle.begin_create(id);
+                            let pending = early.remove(&id).unwrap_or_default();
                             match View::create(
                                 target,
                                 proxy.clone(),
                                 self.dir.clone(),
                                 id,
                                 generation,
+                                initial_dark(&pending),
                             ) {
                                 Ok(mut view) => {
-                                    for message in early.remove(&id).unwrap_or_default() {
+                                    for message in pending {
                                         if let Err(e) = view.push(message) {
                                             callback(UiEvent::Error(id, e.to_string()));
                                         }
@@ -519,7 +541,9 @@ impl Shell {
                             if let Err(e) = v.push(*msg) {
                                 callback(UiEvent::Error(id, e.to_string()))
                             }
-                        } else if state.lifecycle.generation(id) == 0 {
+                        } else if state.lifecycle.generation(id) == 0
+                            || matches!(*msg, HostToWebMessage::ThemeChanged { .. })
+                        {
                             let pending = early.entry(id).or_default();
                             if pending.len() < 64 {
                                 pending.push(*msg);
@@ -582,8 +606,15 @@ mod tests {
             SurfaceId::Studio,
         ] {
             let generation = state.lifecycle.begin_create(id);
-            let mut view =
-                View::create(&events, events.create_proxy(), dir.clone(), id, generation).unwrap();
+            let mut view = View::create(
+                &events,
+                events.create_proxy(),
+                dir.clone(),
+                id,
+                generation,
+                true,
+            )
+            .unwrap();
             view.push(HostToWebMessage::ThemeChanged {
                 dark: true,
                 mode: margin_contract::UiColorMode::Night,
@@ -631,6 +662,22 @@ mod tests {
         assert!(state.views.is_empty());
     }
 
+    #[test]
+    fn chrome_uses_colorref_borders_and_opaque_webview_backgrounds() {
+        for (dark, border, surface) in [
+            (true, [0x26, 0x2b, 0x32, 0], (19, 22, 30, 255)),
+            (false, [0xcd, 0xd5, 0xdd, 0], (242, 244, 248, 255)),
+        ] {
+            let pending = [HostToWebMessage::ThemeChanged {
+                dark,
+                mode: margin_contract::UiColorMode::System,
+            }];
+            assert_eq!(initial_dark(&pending), dark);
+            let (colorref, rgba) = chrome_colors(dark);
+            assert_eq!(colorref.to_le_bytes(), border);
+            assert_eq!(rgba, surface);
+        }
+    }
     #[test]
     fn protocol_origin_and_csp() {
         for (url, status) in [

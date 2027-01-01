@@ -3,7 +3,12 @@ use margin_contract::PhysicalRect;
 use std::io;
 #[derive(Default, Debug, Clone)]
 pub struct FocusedElement {
+    /// A positive UIA assertion, not a hard denial when false. Use editable_hint for gating.
     pub is_editable: bool,
+    pub is_enabled: bool,
+    pub is_read_only: bool,
+    pub is_non_text_control: bool,
+    pub has_positive_editable: bool,
     pub is_password: bool,
     pub control_type: i32,
     pub class_name: String,
@@ -12,6 +17,15 @@ pub struct FocusedElement {
     /// ValuePattern describes the whole field, never treat that as an implicit selection.
     pub value: Option<String>,
     pub selected_text: Option<String>,
+}
+impl FocusedElement {
+    pub fn editable_hint(&self) -> Option<bool> {
+        if self.is_password || !self.is_enabled || self.is_read_only || self.is_non_text_control {
+            Some(false)
+        } else {
+            self.has_positive_editable.then_some(true)
+        }
+    }
 }
 #[cfg(not(windows))]
 pub fn focused_element() -> io::Result<FocusedElement> {
@@ -53,7 +67,7 @@ mod platform {
         });
         let (tx, rx) = sync_channel(1);
         work.try_send(tx).map_err(|_| io::ErrorKind::WouldBlock)?;
-        rx.recv_timeout(Duration::from_millis(250))
+        rx.recv_timeout(Duration::from_millis(350))
             .map_err(|_| io::ErrorKind::TimedOut)?
     }
     fn union(current: Option<PhysicalRect>, mut r: PhysicalRect) -> PhysicalRect {
@@ -125,12 +139,88 @@ mod platform {
             }
         );
     }
+    fn non_text_control(ty: UIA_CONTROLTYPE_ID) -> bool {
+        [
+            UIA_ButtonControlTypeId,
+            UIA_CheckBoxControlTypeId,
+            UIA_RadioButtonControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+            UIA_MenuItemControlTypeId,
+            UIA_MenuControlTypeId,
+            UIA_MenuBarControlTypeId,
+            UIA_ScrollBarControlTypeId,
+            UIA_SliderControlTypeId,
+            UIA_TabItemControlTypeId,
+            UIA_DataItemControlTypeId,
+        ]
+        .contains(&ty)
+    }
+    #[test]
+    fn editable_hint_distinguishes_unsupported_patterns_from_explicit_denials() {
+        for ty in [
+            UIA_GroupControlTypeId,
+            UIA_PaneControlTypeId,
+            UIA_CustomControlTypeId,
+        ] {
+            let mut f = FocusedElement {
+                is_enabled: true,
+                is_non_text_control: non_text_control(ty),
+                ..Default::default()
+            };
+            assert_eq!(f.editable_hint(), None);
+            f.has_positive_editable = true;
+            assert_eq!(f.editable_hint(), Some(true));
+            for denied in [
+                FocusedElement {
+                    is_enabled: false,
+                    ..f.clone()
+                },
+                FocusedElement {
+                    is_password: true,
+                    ..f.clone()
+                },
+                FocusedElement {
+                    is_read_only: true,
+                    ..f
+                },
+            ] {
+                assert_eq!(denied.editable_hint(), Some(false));
+            }
+        }
+        for ty in [
+            UIA_ButtonControlTypeId,
+            UIA_CheckBoxControlTypeId,
+            UIA_RadioButtonControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+            UIA_MenuItemControlTypeId,
+            UIA_MenuControlTypeId,
+            UIA_MenuBarControlTypeId,
+            UIA_ScrollBarControlTypeId,
+            UIA_SliderControlTypeId,
+            UIA_TabItemControlTypeId,
+            UIA_DataItemControlTypeId,
+        ] {
+            let f = FocusedElement {
+                is_enabled: true,
+                has_positive_editable: true,
+                is_non_text_control: non_text_control(ty),
+                ..Default::default()
+            };
+            assert_eq!(f.editable_hint(), Some(false));
+        }
+    }
     unsafe fn query() -> windows::core::Result<FocusedElement> {
         let u: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
         let e = u.GetFocusedElement()?;
+        let ty = e.CurrentControlType()?;
         let mut data = FocusedElement {
             is_password: e.CurrentIsPassword()?.as_bool(),
-            control_type: e.CurrentControlType()?.0,
+            is_enabled: e.CurrentIsEnabled()?.as_bool(),
+            control_type: ty.0,
+            is_non_text_control: non_text_control(ty),
+            has_positive_editable: ty == UIA_EditControlTypeId,
             class_name: e.CurrentClassName().unwrap_or_default().to_string(),
             caret_rect: crate::foreground::caret_rect(),
             ..Default::default()
@@ -141,11 +231,10 @@ mod platform {
         let value = e
             .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .ok();
-        data.is_editable = value
-            .as_ref()
-            .map_or(data.control_type == UIA_EditControlTypeId.0, |v| {
-                v.CurrentIsReadOnly().is_ok_and(|b| !b.as_bool())
-            });
+        if let Some(read_only) = value.as_ref().and_then(|v| v.CurrentIsReadOnly().ok()) {
+            data.is_read_only = read_only.as_bool();
+            data.has_positive_editable |= !data.is_read_only;
+        }
         if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
             let mut active = Default::default();
             if let Ok(c) = p.GetCaretRange(&mut active) {
@@ -184,17 +273,17 @@ mod platform {
                     data.selected_text = Some(selection.trim().to_owned())
                 }
             }
-            if value.is_none()
-                && [UIA_EditControlTypeId.0, UIA_DocumentControlTypeId.0]
-                    .contains(&data.control_type)
-            {
+            if [UIA_EditControlTypeId, UIA_DocumentControlTypeId].contains(&ty) {
                 if let Ok(doc) = p.DocumentRange() {
-                    if let Ok(flag) = doc.GetAttributeValue(UIA_IsReadOnlyAttributeId) {
-                        if let Ok(readonly) = bool::try_from(&flag) {
-                            data.is_editable = !readonly
-                        }
+                    if let Some(read_only) = doc
+                        .GetAttributeValue(UIA_IsReadOnlyAttributeId)
+                        .ok()
+                        .and_then(|flag| bool::try_from(&flag).ok())
+                    {
+                        data.is_read_only |= read_only;
+                        data.has_positive_editable |= !read_only;
                     }
-                    if data.is_editable {
+                    if value.is_none() && data.editable_hint() == Some(true) {
                         data.value = doc
                             .GetText(65537)
                             .ok()
@@ -204,7 +293,8 @@ mod platform {
                 }
             }
         }
-        if let Some(v) = value {
+        data.is_editable = data.editable_hint() == Some(true);
+        if let Some(v) = value.filter(|_| data.is_editable) {
             data.value = v
                 .CurrentValue()
                 .ok()

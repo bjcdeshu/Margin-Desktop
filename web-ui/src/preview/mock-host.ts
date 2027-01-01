@@ -4,6 +4,7 @@
  */
 import type { GlossaryEntry, HostToWebMessage, StudioSnapshotMsg, SurfaceId, WebToHostMessage } from '../shared/contract';
 import type { HostBridge } from '../shared/ipc';
+import { inferAutoTargetLang } from '../shared/format';
 
 const SAMPLE_SRC =
   'KV Cache quantization reduces memory bandwidth pressure during long-context autoregressive decoding while preserving Transformer attention fidelity.';
@@ -42,7 +43,7 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
     setTimeout(() => bridge.receive(msg), delay);
   };
 
-  const stream = (runId: string, full: string, label: string, t0 = 380): void => {
+  const stream = (runId: string, full: string, label: string, resolvedTargetLang: string, t0 = 380): void => {
     const chunks = Math.max(6, Math.ceil(full.length / 14));
     for (let i = 1; i <= chunks; i += 1) {
       const text = full.slice(0, Math.ceil((full.length * i) / chunks));
@@ -52,6 +53,7 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
       {
         type: 'resultRunCompleted',
         runId,
+        resolvedTargetLang,
         translatedText: full,
         providerLabel: label,
         elapsedMs: 1184,
@@ -80,7 +82,7 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
             scene: 'region-ocr',
             action: 'translate',
             sourceText: SAMPLE_SRC,
-            targetLang: 'zh-CN',
+            targetLang: 'auto',
             ocrBadge: 'PP-OCRv6 · 24ms',
             imageToken: 'img-demo',
             imageDataUrl: THUMB,
@@ -88,12 +90,12 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
             imageHeight: 64,
             canVision: true,
           }, 60);
-          stream('demo-1', SAMPLE_OUT, failover ? 'DeepSeek · deepseek-chat' : 'OpenAI Gateway · gemini-3.5-flash-lite');
+          stream('demo-1', SAMPLE_OUT, failover ? 'DeepSeek · deepseek-chat' : 'OpenAI Gateway · gemini-3.5-flash-lite', inferAutoTargetLang(SAMPLE_SRC));
         } else if (surface === 'quick-translate') {
           push({
             type: 'quickInitSnapshot',
             text: 'Speculative decoding lets a small draft model propose several tokens that the large target model verifies in a single forward pass. When the acceptance rate stays high, end-to-end latency drops by 2–3× without changing the output distribution.',
-            targetLang: 'zh-CN',
+            targetLang: 'auto',
             imageToken: null,
             imageDataUrl: null,
             imageWidth: null,
@@ -106,7 +108,7 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
           pushStudio(120);
         }
         break;
-      case 'runTranslate':
+      case 'runTranslate': {
         push({
           type: 'resultRunStarted',
           runId: msg.runId,
@@ -121,13 +123,16 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
           imageHeight: surface === 'result-card' ? 64 : null,
           canVision: true,
         });
-        stream(msg.runId, surface === 'quick-translate' ? QUICK_OUT : SAMPLE_OUT, msg.useVision ? 'OpenAI Gateway · gemini-3.5-pro' : 'OpenAI Gateway · gemini-3.5-flash-lite', 300);
+        const target = msg.targetLang === 'auto' ? inferAutoTargetLang(msg.text) : msg.targetLang;
+        const sample = target === 'en' ? SAMPLE_SRC : surface === 'quick-translate' ? QUICK_OUT : SAMPLE_OUT;
+        stream(msg.runId, sample, msg.useVision ? 'OpenAI Gateway · gemini-3.5-pro' : 'OpenAI Gateway · gemini-3.5-flash-lite', target, 300);
         break;
+      }
       case 'pasteImageBase64':
         push({
           type: 'quickInitSnapshot',
           text: 'Figure 2 · Attention entropy across decoding steps',
-          targetLang: 'zh-CN',
+          targetLang: 'auto',
           imageToken: 'img-paste',
           imageDataUrl: null,
           imageWidth: 1280,
@@ -285,11 +290,12 @@ function makeStudioSnapshot(): StudioSnapshotMsg {
       { id: 'deepseek', name: 'DeepSeek', preset: 'deepseek', protocol: 'openai-chat', enabled: true, baseUrlDisplay: 'api.deepseek.com', model: 'deepseek-chat', models: [], fallbackProviderId: null, maskedKey: 'sk-••••9c4f', keyCount: 1, supportsVision: false, thinkingPolicy: { mode: 'provider-default' }, circuit: { state: 'closed' } },
     ],
     healthCards: [
-      { slotLabel: '划词 / 框选', providerId: 'gateway', providerName: 'OpenAI Gateway', model: 'gemini-3.5-flash-lite', fallbackLabel: 'DeepSeek', circuit: { state: 'closed' }, p50Ms: 1200, recentLatenciesMs: [980, 1100, 1020, 1240, 960, 1080, 1320, 1120, 1010, 990, 1210, 1130, 1060, 1200, 1110, 1040], statusSummary: '流畅 · 近 1 小时无中断' },
-      { slotLabel: '输入译写', providerId: 'gateway-luna', providerName: 'OpenAI Gateway', model: 'gpt-6-luna', fallbackLabel: 'DeepSeek', circuit: { state: 'closed' }, p50Ms: 2100, recentLatenciesMs: [1800, 2000, 2200, 1900, 2100, 2400, 2000, 1900, 2300, 2100, 2000, 2200], statusSummary: '正常 · 适合整句改写' },
-      { slotLabel: '主通道冷却监控', providerId: 'relay', providerName: 'relay.example.invalid', model: '连续 3 次超时', fallbackLabel: 'OpenAI Gateway · gpt-6-luna', circuit: { state: 'cooling', untilEpochMs: now + 48_000, remainingSecs: 48, reason: '连续 3 次超时' }, p50Ms: null, recentLatenciesMs: [], statusSummary: '冷却后半开探测' },
+      { slotLabel: '主服务', providerId: 'gateway', providerName: 'OpenAI Gateway', model: 'gemini-3.5-flash-lite', fallbackLabel: 'DeepSeek', circuit: { state: 'closed' }, p50Ms: 1184, recentLatenciesMs: [950, 1184, 1210], statusSummary: '流畅' },
+      { slotLabel: '划词', providerId: 'gateway', providerName: 'OpenAI Gateway', model: 'gemini-3.5-flash-lite', fallbackLabel: 'DeepSeek', circuit: { state: 'closed' }, p50Ms: 1200, recentLatenciesMs: [980, 1100, 1020, 1240, 960, 1080, 1320, 1120, 1010, 990, 1210, 1130, 1060, 1200, 1110, 1040], statusSummary: '流畅' },
+      { slotLabel: '输入', providerId: 'gateway-luna', providerName: 'OpenAI Gateway', model: 'gpt-6-luna', fallbackLabel: 'DeepSeek', circuit: { state: 'closed' }, p50Ms: 2100, recentLatenciesMs: [1800, 2000, 2200, 1900, 2100, 2400, 2000, 1900, 2300, 2100, 2000, 2200], statusSummary: '正常' },
+      { slotLabel: '图片', providerId: 'relay', providerName: 'relay.example.invalid', model: 'gemini-3.5-flash', fallbackLabel: 'DeepSeek', circuit: { state: 'cooling', untilEpochMs: now + 48_000, remainingSecs: 48, reason: '连续 3 次超时' }, p50Ms: null, recentLatenciesMs: [], statusSummary: '冷却后半开探测' },
     ],
-    todayStats: { totalRuns: 1284, selectionRuns: 783, inputRuns: 501, avgLatencyMs: 1400, glossaryHits: 312, glossaryKeepOriginalHits: 204, failoverCount: 3 },
+    todayStats: { totalRuns: 1284, selectionRuns: 783, inputRuns: 491, avgLatencyMs: 1400, glossaryHits: 312, glossaryKeepOriginalHits: 204, failoverCount: 3 },
     glossary,
     activePanel: null,
   };

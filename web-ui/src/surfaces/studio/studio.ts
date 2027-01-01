@@ -71,7 +71,12 @@ export function mountStudio(root: HTMLElement, ctx: SurfaceContext, initialPanel
     { class: 'rail' },
     h('div', { class: 'rail-brand' }, h('div', { class: 'wm', text: 'Margin Studio' }), h('div', { class: 's', text: '桌面翻译引擎' })),
     nav,
-    h('div', { class: 'rail-foot' }, h('div', { class: 'r' }, h('span', { text: '常驻内存' }), memVal), h('div', { class: 'r' }, h('span', { text: '版本' }), verVal)),
+    h(
+      'div',
+      { class: 'rail-foot' },
+      h('div', { class: 'r' }, h('span', { text: '当前内存', attrs: { title: '控制台开启时包含界面开销；关闭后自动回落至约 15 MB 常驻' } }), memVal),
+      h('div', { class: 'r' }, h('span', { text: '版本' }), verVal),
+    ),
   );
 
   // ---------- Main ----------

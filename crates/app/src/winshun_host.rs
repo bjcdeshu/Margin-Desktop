@@ -227,11 +227,14 @@ impl Host {
             self.send_rpc(rpc::progress(key.clone(), route));
         }
         let mut r = self.request(Scene::Launcher, source.clone());
-        r.target_lang = margin_core::resolve_bidirectional_target(
-            &source,
-            &self.settings.target_lang,
-            &self.settings.input.target_lang,
-        );
+        if !translations::auto_target(&r.target_lang) {
+            r.target_lang = margin_core::resolve_bidirectional_target(
+                &source,
+                &self.settings.target_lang,
+                &self.settings.input.target_lang,
+            );
+        }
+        translations::resolve_target(&mut r);
         let cancel = CancellationToken::new();
         let Some(plugin) = self.plugin.as_mut() else {
             return;

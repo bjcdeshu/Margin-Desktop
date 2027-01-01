@@ -16,6 +16,30 @@ export function langLabel(code: string | null | undefined): string {
   return LANGS.find((l) => l.code.toLowerCase() === code.toLowerCase())?.label ?? code;
 }
 
+export function targetLangLabel(code: string | null | undefined): string {
+  return !code || code === 'auto' ? '自动 (中⇄英)' : langLabel(code);
+}
+
+export function languageOptions(which: 'source' | 'target') {
+  return [
+    { value: 'auto', label: which === 'source' ? langLabel('auto') : targetLangLabel('auto'), hint: 'auto' },
+    ...LANGS.map(({ code, label }) => ({ value: code, label, hint: code })),
+  ];
+}
+
+/** Display only. Match core's non-whitespace scalar count until the host resolves auto. */
+export function inferAutoTargetLang(text: string): string {
+  let total = 0;
+  let han = 0;
+  for (const char of text) {
+    if (/[\u3040-\u30ff\uac00-\ud7af]/u.test(char)) return 'zh-CN';
+    if (/\p{White_Space}/u.test(char)) continue;
+    total++;
+    if (/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(char)) han++;
+  }
+  return total > 0 && han * 100 >= total * 15 ? 'en' : 'zh-CN';
+}
+
 /** `{ value, unit }` pair for sculpted numbers: 840 → 840ms, 1234 → 1.2s. */
 export function splitMs(ms: number | null | undefined): { value: string; unit: string } | null {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return null;

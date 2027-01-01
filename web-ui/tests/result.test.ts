@@ -16,6 +16,24 @@ function setup() {
 }
 
 describe('ResultCard', () => {
+  it('shows the resolved target without changing the auto choice for retries', () => {
+    const t = setup();
+    const button = t.root.querySelector('.lang-btn')!;
+    t.ctl.handle(started({ targetLang: 'auto' }));
+    expect(button.textContent).toBe('译为 自动 (中⇄英)');
+    t.ctl.handle({ type: 'resultRunCompleted', runId: 'r1', resolvedTargetLang: 'zh-CN', translatedText: '你好', providerLabel: 'p', elapsedMs: 20, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(button.textContent).toBe('译为 简体中文');
+    click(button);
+    const first = document.querySelector('.menu-item')!;
+    expect(first.getAttribute('aria-selected')).toBe('true');
+    expect(first.querySelector('.menu-label')?.textContent).toBe('自动 (中⇄英)');
+    click(first);
+    expect(t.last('runTranslate')?.targetLang).toBe('auto');
+    expect(button.textContent).toBe('译为 自动 (中⇄英)');
+    t.ctl.handle({ type: 'resultRunCompleted', runId: t.last('runTranslate')!.runId, resolvedTargetLang: null, translatedText: '你好', providerLabel: 'p', elapsedMs: 20, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(button.textContent).toBe('译为 自动 (中⇄英)');
+  });
+
   it('streams then finalises markdown into the Quiet Paper body', () => {
     const t = setup();
     t.ctl.handle(started());

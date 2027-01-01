@@ -261,6 +261,7 @@ export interface ResultRunDeltaMsg {
 export interface ResultRunCompletedMsg {
   type: 'resultRunCompleted';
   runId: string;
+  resolvedTargetLang?: string | null;
   translatedText: string;
   providerLabel: string;
   elapsedMs: number;

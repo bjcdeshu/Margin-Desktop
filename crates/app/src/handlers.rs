@@ -244,19 +244,13 @@ impl Host {
                 } else {
                     Scene::Selection
                 };
-                let request = TranslationRequest {
-                    run_id,
-                    scene,
-                    action,
-                    source_text: text,
-                    source_lang,
-                    target_lang,
-                    explicit_provider_id: None,
-                    image_png_base64: None,
-                    prefer_stream: true,
-                    bypass_cache,
-                    deadline_ms: None,
-                };
+                let mut request = self.request(scene, text);
+                request.run_id = run_id;
+                request.action = action;
+                request.source_lang = source_lang;
+                request.target_lang = target_lang;
+                request.bypass_cache = bypass_cache;
+                translations::resolve_target(&mut request);
                 self.translate(id, request, image_token);
             }
             CancelRun { run_id } => {

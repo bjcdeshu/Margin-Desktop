@@ -151,7 +151,10 @@ impl Call<'_> {
         };
         let system = &self.prompt.system;
         let text = &self.prompt.user;
-        let mut body = json!({"model":p.model,"stream":stream});
+        let mut body = json!({"model":p.model});
+        if stream {
+            body["stream"] = json!(true);
+        }
         let temp = resolve_temperature(p, self.assistant, caps);
         if let Some(t) = temp {
             body["temperature"] = json!(t);

@@ -30,8 +30,6 @@ export function boot(win: Window = window, rootEl?: HTMLElement): BootResult {
   const docEl = win.document.documentElement;
 
   applyTheme(parseThemeParam(params.get('theme')) ?? (systemPrefersDark() ? 'dark' : 'light'), docEl);
-  if (params.get('glass') === '1') docEl.classList.add('glass');
-
   const bridge = createHostBridge(win);
   if (!bridge.hosted) docEl.classList.add('preview');
 

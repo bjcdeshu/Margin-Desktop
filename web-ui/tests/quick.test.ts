@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SurfaceController } from '../src/shared/contract';
 import { blobToBase64, mountQuickTranslate } from '../src/surfaces/quick';
-import { byText, click, harness, key } from './helpers';
+import { byText, click, harness, key, started } from './helpers';
 
 let ctl: SurfaceController | null = null;
 afterEach(() => {
@@ -21,6 +21,70 @@ function setup() {
 }
 
 describe('QuickTranslate', () => {
+  it('keeps auto selected while the output changes from idle to inferred to host-resolved', () => {
+    const t = setup();
+    const chips = t.root.querySelectorAll('.lang-chip');
+    const output = t.root.querySelector('.qt-out-head b')!;
+    click(chips[1]);
+    const first = document.querySelector('.menu-item')!;
+    expect(first.querySelector('.menu-label')?.textContent).toBe('自动 (中⇄英)');
+    click(first);
+    expect(chips[0].textContent).toBe('自动检测');
+    expect(chips[1].textContent).toBe('自动 (中⇄英)');
+    expect(output.textContent).toBe('智能双语');
+
+    t.type('你好');
+    key('Enter', { ctrlKey: true }, t.input);
+    const { runId, targetLang } = t.last('runTranslate')!;
+    expect(targetLang).toBe('auto');
+    expect(output.textContent).toBe('英文');
+    t.ctl.handle({ type: 'resultRunDelta', runId, accumulatedText: '你', providerLabel: 'p', failoverFrom: null });
+    expect(output.textContent).toBe('英文');
+    t.ctl.handle({ type: 'resultRunCompleted', runId, resolvedTargetLang: 'zh-CN', translatedText: '你好', providerLabel: 'p', elapsedMs: 20, cached: true, failoverFrom: null, fallbackNote: null });
+    expect(output.textContent).toBe('简体中文');
+    expect(chips[1].textContent).toBe('自动 (中⇄英)');
+    click(t.root.querySelector('.swap-btn'));
+    expect(chips[0].textContent).toBe('简体中文');
+    expect(chips[1].textContent).toBe('英文');
+  });
+
+  it('recomputes auto for each request, tolerates legacy completion and resets on clear', () => {
+    const t = setup();
+    const output = t.root.querySelector('.qt-out-head b')!;
+    t.ctl.handle({ type: 'quickInitSnapshot', text: 'Hello', targetLang: 'auto', imageToken: null, imageDataUrl: null, imageWidth: null, imageHeight: null, ocrBadge: null, autoTrigger: true, canVision: false });
+    expect(output.textContent).toBe('简体中文');
+    const runId = t.last('runTranslate')!.runId;
+    t.ctl.handle({ type: 'resultRunCompleted', runId, translatedText: '你好', providerLabel: 'p', elapsedMs: 50, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(output.textContent).toBe('简体中文');
+    t.type('再见');
+    click(t.root.querySelector('.btn-primary'));
+    expect(output.textContent).toBe('英文');
+    click(byText(t.root, '.ghost-btn', '清空'));
+    expect(output.textContent).toBe('智能双语');
+    click(t.root.querySelector('.swap-btn'));
+    expect(t.root.querySelector('.lang-chip')?.textContent).toBe('英文');
+  });
+
+  it('previews auto for host-initiated runs and restores the idle header on cancellation', () => {
+    const t = setup();
+    t.ctl.handle(started({ targetLang: 'auto', sourceText: '测试' }));
+    const output = t.root.querySelector('.qt-out-head b')!;
+    expect(output.textContent).toBe('英文');
+    key('Escape');
+    expect(output.textContent).toBe('智能双语');
+    t.ctl.handle({ type: 'resultRunCompleted', runId: 'r1', resolvedTargetLang: 'en', translatedText: 'Test', providerLabel: 'p', elapsedMs: 20, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(output.textContent).toBe('智能双语');
+  });
+
+  it('keeps explicit target labels independent of the automatic preview', () => {
+    const t = setup();
+    t.ctl.handle(started({ targetLang: 'ja', sourceText: '测试' }));
+    const output = t.root.querySelector('.qt-out-head b')!;
+    expect(output.textContent).toBe('日文');
+    t.ctl.handle({ type: 'resultRunCompleted', runId: 'r1', translatedText: 'テスト', providerLabel: 'p', elapsedMs: 20, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(output.textContent).toBe('日文');
+  });
+
   it('Ctrl+Enter sends a quick-window runTranslate', () => {
     const t = setup();
     t.type('Hello world');

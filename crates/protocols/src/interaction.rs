@@ -177,7 +177,7 @@ impl ForegroundContext {
     pub fn classify(&self, kind: TriggerKind, s: &DesktopSettings) -> TriggerDecision {
         classify_trigger(self, kind, s)
     }
-    /// A negative UIA result (password, read-only, disabled or non-editable) is final.
+    /// Only explicit UIA denials are final. Pattern-less containers need a typing witness.
     pub fn editable(&self, uia: Option<bool>, witness: bool) -> bool {
         if self.hwnd == 0 || self.password_field || self.integrated_terminal {
             return false;
@@ -331,6 +331,22 @@ impl SelectionDragFsm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editable_unknown_requires_witness_outside_shell() {
+        let mut f = ForegroundContext {
+            hwnd: 1,
+            window_class: "Chrome_WidgetWin_1".into(),
+            ..Default::default()
+        };
+        assert!(f.editable(None, true));
+        assert!(!f.editable(None, false));
+        assert!(!f.editable(Some(false), true));
+        f.window_class = "Shell_TrayWnd".into();
+        assert!(!f.editable(None, true));
+        assert!(f.editable(Some(true), false));
+        f.integrated_terminal = true;
+        assert!(!f.editable(Some(true), true));
+    }
     #[test]
     fn paired() {
         let mut f = TripleSpaceFsm::default();
