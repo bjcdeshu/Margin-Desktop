@@ -1,28 +1,37 @@
-# Compiled binaries & build staging
-dist/
-bin/
-obj/
+# Build & toolchain outputs
+/target/
+/dist/
 *.exe
 *.dll
 *.pdb
-*.exe.config
+*.lib
 *.wsplugin
 
-# Local state, caches, secrets & diagnostics (NEVER commit!)
-.local/
-settings.json
+# Frontend
+/web-ui/node_modules/
+/web-ui/dist/
+/web-ui/.vite/
+/web-ui/coverage/
+
+# Runtime secrets, user caches & logs (never commit)
 settings*.json
+settings*.json.bak
 *.bak
 *-cache.json
+cache/
+l2.dpapi.json
+WebView2/
 runtime-status.json
 window-state.json
+migration-state.json
+capabilities.json
 *.tmp*
 *.log
+.env
+.env.*
 
-# IDE & OS artifacts
-.vs/
-.vscode/
-*.user
-*.suo
+# Editor & OS clutter
+.DS_Store
 Thumbs.db
-Desktop.ini
+.vscode/
+.idea/

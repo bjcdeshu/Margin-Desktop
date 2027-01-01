@@ -1,0 +1,118 @@
+{
+  "routing": {
+    "webpage": "main",
+    "selection": "read",
+    "input": "draft",
+    "image": "vision"
+  },
+  "cases": [
+    [
+      "selection",
+      "read"
+    ],
+    [
+      "region-ocr",
+      "read"
+    ],
+    [
+      "quick-window",
+      "main"
+    ],
+    [
+      "launcher",
+      "main"
+    ],
+    [
+      "input",
+      "draft"
+    ],
+    [
+      "vision",
+      "vision"
+    ],
+    [
+      "service-test",
+      "main"
+    ]
+  ],
+  "directions": [
+    [
+      "汉字 abc",
+      "en",
+      "zh-CN",
+      "en"
+    ],
+    [
+      "漢字かな",
+      "zh-CN",
+      "en",
+      "zh-CN"
+    ],
+    [
+      "カタカナ",
+      "ja",
+      "zh-CN",
+      "zh-CN"
+    ],
+    [
+      "한국어",
+      "ko",
+      "en",
+      "en"
+    ],
+    [
+      "한국어",
+      "zh-CN",
+      "en",
+      "zh-CN"
+    ],
+    [
+      "中文",
+      "zh-TW",
+      "en",
+      "en"
+    ],
+    [
+      "ab 中 cd",
+      "en",
+      "zh-CN",
+      "en"
+    ],
+    [
+      "abc 中文字 defghijklmnopq",
+      "en",
+      "zh-CN",
+      "en"
+    ],
+    [
+      "abc 中文字 defghijklmnopqr",
+      "en",
+      "zh-CN",
+      "zh-CN"
+    ],
+    [
+      "hello world",
+      "en",
+      "zh-CN",
+      "zh-CN"
+    ],
+    [
+      "Привет!",
+      "ru",
+      "en",
+      "en"
+    ],
+    [
+      "مرحبا",
+      "ar",
+      "en",
+      "en"
+    ],
+    [
+      "123",
+      "en",
+      "zh-CN",
+      "en"
+    ]
+  ]
+}

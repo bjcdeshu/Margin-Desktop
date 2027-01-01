@@ -1,0 +1,147 @@
+/* ==========================================================================
+   Margin Desktop v2.0 · Design tokens
+   A-track Optical Shell × B-track Quiet Paper. Mirrors v2_design_tokens.md.
+   Windows-native type only; every stack ends in sans-serif/monospace so CJK never
+   falls back to a bitmap serif.
+   ========================================================================== */
+
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+  --font-ed: Georgia, Cambria, "Microsoft YaHei UI", sans-serif;
+
+  --r-toolbar: 11px;
+  --r-pill: 13px;
+  --r-card: 12px;
+  --r-win: 12px;
+  --r-pane: 9px;
+  --r-ctl: 8px;
+  --r-chip: 6px;
+
+  --spring: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-fast: 120ms;
+  --t-med: 180ms;
+  --blur: blur(24px) saturate(1.25);
+  --blur-lg: blur(32px) saturate(1.25);
+}
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0a0c10;
+  --layer: #151821;
+  --layer-2: #1a1e28;
+  --layer-3: #232835;
+  --shell-pane: #12151c;
+  --win: #101218;
+  --text-1: #eceef3;
+  --text-2: #aeb4c1;
+  --text-3: #7c8393;
+  --text-4: #535968;
+  --hair: rgba(255, 255, 255, 0.065);
+  --hair-strong: rgba(255, 255, 255, 0.11);
+  --spec: rgba(255, 255, 255, 0.1);
+  --frost: rgba(255, 255, 255, 0.085);
+  --glass: rgba(24, 27, 37, 0.66);
+  --glass-strong: rgba(20, 23, 31, 0.78);
+  --menu-glass: rgba(27, 31, 41, 0.92);
+  --hover: rgba(255, 255, 255, 0.06);
+  --press: rgba(255, 255, 255, 0.1);
+  --track: rgba(255, 255, 255, 0.05);
+  --field: rgba(255, 255, 255, 0.045);
+  --field-hover: rgba(255, 255, 255, 0.065);
+  --thumb: #272c38;
+  --thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.45);
+  --accent: #ddb16f;
+  --accent-solid: #c99455;
+  --accent-solid-hover: #d8a867;
+  --accent-on: #16120c;
+  --accent-wash: rgba(221, 177, 111, 0.1);
+  --accent-wash-2: rgba(221, 177, 111, 0.17);
+  --ok: #7ccb97;
+  --ok-wash: rgba(124, 203, 151, 0.14);
+  --warn: #e3b25e;
+  --warn-wash: rgba(227, 178, 94, 0.14);
+  --danger: #ec8a80;
+  --danger-wash: rgba(236, 138, 128, 0.13);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -10px rgba(0, 0, 0, 0.7);
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-win: 0 30px 70px -20px rgba(0, 0, 0, 0.8), 0 6px 18px rgba(0, 0, 0, 0.4);
+  --paper: #1d1b17;
+  --paper-ink: #ece4d2;
+  --paper-soft: rgba(236, 228, 210, 0.84);
+  --paper-muted: #a99f8b;
+  --paper-hair: rgba(236, 228, 210, 0.08);
+  --paper-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --code-bg: rgba(221, 177, 111, 0.11);
+  --code-ink: #e6c891;
+  --pre-bg: rgba(0, 0, 0, 0.22);
+  --kbd-bg: rgba(255, 255, 255, 0.06);
+  --kbd-edge: rgba(255, 255, 255, 0.07);
+  --wall:
+    radial-gradient(60% 55% at 12% 18%, rgba(56, 92, 168, 0.42), transparent 70%),
+    radial-gradient(50% 50% at 88% 84%, rgba(201, 148, 85, 0.26), transparent 70%),
+    radial-gradient(45% 45% at 72% 6%, rgba(64, 150, 140, 0.24), transparent 70%),
+    #0b0d12;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f4f5f9;
+  --layer: #ffffff;
+  --layer-2: #f9fafc;
+  --layer-3: #edeff4;
+  --shell-pane: #f4f5f9;
+  --win: #f8f9fb;
+  --text-1: #14171e;
+  --text-2: #4a5163;
+  --text-3: #737a8b;
+  --text-4: #a8aebb;
+  --hair: rgba(20, 26, 40, 0.07);
+  --hair-strong: rgba(20, 26, 40, 0.11);
+  --spec: rgba(255, 255, 255, 0.85);
+  --frost: rgba(20, 26, 40, 0.075);
+  --glass: rgba(255, 255, 255, 0.7);
+  --glass-strong: rgba(250, 251, 253, 0.8);
+  --menu-glass: rgba(255, 255, 255, 0.94);
+  --hover: rgba(20, 26, 40, 0.05);
+  --press: rgba(20, 26, 40, 0.085);
+  --track: rgba(20, 26, 40, 0.055);
+  --field: rgba(20, 26, 40, 0.045);
+  --field-hover: rgba(20, 26, 40, 0.065);
+  --thumb: #ffffff;
+  --thumb-shadow: 0 1px 2px rgba(20, 26, 40, 0.12), 0 0 0 0.5px rgba(20, 26, 40, 0.06);
+  --accent: #9a6324;
+  --accent-solid: #9a6324;
+  --accent-solid-hover: #8c5a21;
+  --accent-on: #ffffff;
+  --accent-wash: rgba(154, 99, 36, 0.08);
+  --accent-wash-2: rgba(154, 99, 36, 0.14);
+  --ok: #2e9460;
+  --ok-wash: rgba(46, 148, 96, 0.11);
+  --warn: #b7791f;
+  --warn-wash: rgba(183, 121, 31, 0.12);
+  --danger: #d4483e;
+  --danger-wash: rgba(212, 72, 62, 0.1);
+  --shadow-float: 0 1px 2px rgba(20, 26, 40, 0.08), 0 12px 30px -10px rgba(20, 26, 40, 0.25);
+  --shadow-card: 0 1px 2px rgba(20, 26, 40, 0.04), 0 6px 16px -8px rgba(20, 26, 40, 0.1);
+  --shadow-win: 0 30px 70px -22px rgba(20, 26, 40, 0.32), 0 6px 16px rgba(20, 26, 40, 0.07);
+  --paper: #fffefa;
+  --paper-ink: #211e19;
+  --paper-soft: rgba(33, 30, 25, 0.86);
+  --paper-muted: #6d6659;
+  --paper-hair: rgba(120, 104, 76, 0.15);
+  --paper-shadow: 0 1px 2px rgba(60, 48, 28, 0.05), 0 0 0 1px rgba(120, 104, 76, 0.07);
+  --code-bg: rgba(154, 99, 36, 0.08);
+  --code-ink: #7a4e1b;
+  --pre-bg: rgba(120, 104, 76, 0.07);
+  --kbd-bg: #ffffff;
+  --kbd-edge: rgba(20, 26, 40, 0.1);
+  --wall:
+    radial-gradient(60% 55% at 12% 18%, rgba(120, 160, 235, 0.4), transparent 70%),
+    radial-gradient(50% 50% at 88% 84%, rgba(235, 190, 130, 0.42), transparent 70%),
+    radial-gradient(45% 45% at 72% 6%, rgba(120, 205, 190, 0.34), transparent 70%),
+    #e8ebf2;
+}

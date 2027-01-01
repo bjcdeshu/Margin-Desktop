@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, v2-rust]
+  pull_request:
+
+jobs:
+  portable-and-webui:
+    name: Linux Portable Rust + Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Web UI typecheck, test & build
+        working-directory: web-ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+      - name: Portable crates clippy & tests
+        run: |
+          cargo clippy -p margin-contract -p margin-core -p margin-engine -p margin-protocols --all-targets --locked -- -D warnings
+          cargo test -p margin-contract -p margin-core -p margin-engine -p margin-protocols --locked
+
+  windows-full:
+    name: Windows MSVC Full Build & Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build embedded Web UI
+        working-directory: web-ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Clippy & full Windows workspace tests
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+      - name: Build Release MarginDesktop.exe
+        run: cargo build --release --locked -p margin-app

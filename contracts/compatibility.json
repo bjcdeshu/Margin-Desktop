@@ -1,0 +1,28 @@
+{
+  "desktopVersion": "2.0.0",
+  "pinnedWebRepo": "https://github.com/bjcdeshu/Margin",
+  "pinnedWebVersion": "2.4.6",
+  "pinnedWebCommit": "f2f6ade",
+  "supportedConfigSchemaVersion": 2,
+  "extensionId": "gdkbmfndollgfmblnielgfdpeoabekbf",
+  "nativeMessagingHostName": "com.margin.desktop",
+  "capabilities": {
+    "providerCircuitBreaker": true,
+    "retryAfterBoundsSec": [30, 300],
+    "defaultCooldownSec": 90,
+    "fallbackProviderChain": true,
+    "thinkingPolicyLow": true,
+    "directPlainSingleItem": true,
+    "yamlZeroHitRecovery": true,
+    "styleGuideInheritance": true,
+    "dpapiSecretStorage": true,
+    "dpapiEncryptedL2Cache": true,
+    "explicitVisionConsent": true
+  },
+  "deliberateDesktopDifferences": [
+    "No YouTube/HTML5 subtitle or browser DOM traversal pipelines",
+    "SelectionToolbar is icon-only (no text labels) on desktop",
+    "InputQuickTranslator commits once after full validation rather than pasting partial streams",
+    "QuickWindow and WinShun Launcher use DirectPlain single-item protocol while inheriting webpage/default provider routing"
+  ]
+}

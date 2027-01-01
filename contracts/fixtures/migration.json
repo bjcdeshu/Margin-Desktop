@@ -1,0 +1,130 @@
+{
+  "v2": {
+    "localConfig": {
+      "config": {
+        "schemaVersion": 2,
+        "providers": {
+          "main": {
+            "name": "Example",
+            "preset": "custom",
+            "protocol": "openai-chat",
+            "baseUrl": "https://example.test/v1",
+            "apiKeys": [],
+            "extraHeaders": {
+              "Authorization": "<REDACTED>"
+            },
+            "model": "gpt-5",
+            "thinkingPolicy": {
+              "mode": "low"
+            },
+            "fallbackProviderId": "backup",
+            "maxSubtitleBatchCount": 17
+          },
+          "backup": {
+            "baseUrl": "https://backup.test/v1",
+            "thinkingPolicy": {
+              "mode": "enabled",
+              "budgetTokens": 1500
+            }
+          }
+        },
+        "assistants": {
+          "editor": {
+            "codec": "json-batch",
+            "maxSubtitleBatchCount": 13
+          }
+        },
+        "routing": {
+          "webpage": "main",
+          "selection": "backup"
+        },
+        "uiColorMode": "night",
+        "webpage": {
+          "styleGuide": "Short sentences."
+        },
+        "promptSystemVersion": 7,
+        "enabledGlossaryPacks": [
+          "dev-cloud-web"
+        ],
+        "glossary": [
+          {
+            "k": "Alpha",
+            "v": "甲"
+          }
+        ],
+        "input": {
+          "targetLang": "ja"
+        },
+        "selection": {
+          "triggerMode": "dot"
+        },
+        "desktop": {
+          "browserAutoYield": true
+        }
+      }
+    }
+  },
+  "legacy": {
+    "userCustomConfig": {
+      "translationService": "google-free",
+      "userTranslationServices": {
+        "translationService": "translator",
+        "inputTranslationService": "other"
+      },
+      "translationServices": {
+        "translator": {
+          "extends": "openai",
+          "apiUrl": "https://legacy.test/v1",
+          "assistantId": "author",
+          "APIKEY": "<REDACTED>",
+          "maxTextGroupLengthPerRequestForSubtitle": "12",
+          "bodyConfigs": {
+            "enable_thinking": false
+          }
+        },
+        "other": {
+          "type": "deeplx",
+          "url": "https://first.test/translate\nhttps://second.test/translate"
+        }
+      },
+      "customAiAssistants": [
+        {
+          "id": "author",
+          "prompt": "{{text}}",
+          "translationTextSeparator": "%%",
+          "temperatre": "0.3"
+        }
+      ],
+      "terms": {
+        "data": [
+          {
+            "domain": "example.test",
+            "glossaries": [
+              [
+                "Margin",
+                ""
+              ],
+              [
+                "Term",
+                "术语"
+              ]
+            ]
+          }
+        ]
+      },
+      "generalRule": {
+        "inputRule.add": {
+          "targetLanguage": "ko",
+          "enable": false
+        },
+        "selectionTranslation.modify": {
+          "triggerMode": "instant"
+        }
+      }
+    }
+  },
+  "future": {
+    "schemaVersion": 3,
+    "providers": {}
+  }
+}

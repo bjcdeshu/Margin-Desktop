@@ -1,0 +1,153 @@
+{
+  "providers": {
+    "google-free": {
+      "id": "google-free",
+      "name": "Google Translate (Free)",
+      "protocol": "google-web",
+      "preset": "google-free",
+      "baseUrl": "https://translate.googleapis.com/translate_a/single",
+      "model": "gtx",
+      "models": [
+        "gtx"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": false,
+      "stream": "off",
+      "rateLimitRps": 15,
+      "maxConcurrency": 4,
+      "maxBatchCount": 12,
+      "maxSubtitleBatchCount": 16,
+      "maxCharsPerBatch": 3200
+    },
+    "openai": {
+      "id": "openai",
+      "name": "OpenAI",
+      "protocol": "openai-chat",
+      "preset": "openai",
+      "baseUrl": "https://api.openai.com/v1/chat/completions",
+      "model": "gpt-4.1-mini",
+      "models": [
+        "gpt-4.1-mini"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": true
+    },
+    "deepseek": {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "protocol": "openai-chat",
+      "preset": "deepseek",
+      "baseUrl": "https://api.deepseek.com/v1/chat/completions",
+      "model": "deepseek-chat",
+      "models": [
+        "deepseek-chat"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": false
+    },
+    "zhipu": {
+      "id": "zhipu",
+      "name": "智谱 GLM",
+      "protocol": "openai-chat",
+      "preset": "zhipu",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "model": "glm-4-air",
+      "models": [
+        "glm-4-air"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": false
+    },
+    "anthropic": {
+      "id": "anthropic",
+      "name": "Anthropic Claude",
+      "protocol": "anthropic-messages",
+      "preset": "anthropic",
+      "baseUrl": "https://api.anthropic.com/v1/messages",
+      "model": "claude-sonnet-4-5",
+      "models": [
+        "claude-sonnet-4-5"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": true
+    },
+    "deeplx": {
+      "id": "deeplx",
+      "name": "DeepLX",
+      "protocol": "deeplx",
+      "preset": "deeplx",
+      "baseUrl": "http://127.0.0.1:1188/translate",
+      "model": "deeplx",
+      "models": [
+        "deeplx"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": false
+    },
+    "custom": {
+      "id": "custom",
+      "name": "Custom OpenAI-Compatible",
+      "protocol": "openai-chat",
+      "preset": "custom",
+      "baseUrl": "https://api.openai.com/v1/chat/completions",
+      "model": "gpt-4.1-mini",
+      "models": [
+        "gpt-4.1-mini"
+      ],
+      "enableRichHtml": true,
+      "supportsVision": false
+    }
+  },
+  "assistants": {
+    "builtin-yaml": {
+      "id": "builtin-yaml",
+      "name": "Margin 信达雅精译",
+      "codec": "yaml",
+      "enableRichHtml": true,
+      "temperaturePolicy": {
+        "mode": "custom",
+        "value": 0.3
+      },
+      "maxBatchCount": 17,
+      "maxSubtitleBatchCount": 17,
+      "maxCharsPerBatch": 4096,
+      "separator": "\n\n%%\n\n",
+      "systemPrompt": "Translate into idiomatic {{to}}. Preserve formatting, placeholders and glossary terms. Return only <yaml> with id and trans fields.",
+      "prompt": "{{style_prompt}}{{glossary_prompt}}<yaml>\n{{yaml}}\n</yaml>",
+      "env": {
+        "imt_yaml_item": "- id: {{id}}\n  src: |-\n    {{text}}",
+        "imt_source_field": "src",
+        "imt_trans_field": "trans"
+      }
+    },
+    "builtin-delimiter": {
+      "id": "builtin-delimiter",
+      "name": "极速流式直译 (%%)",
+      "codec": "delimiter",
+      "enableRichHtml": true,
+      "maxBatchCount": 6,
+      "maxSubtitleBatchCount": 12,
+      "maxCharsPerBatch": 1800,
+      "separator": "\n\n%%\n\n",
+      "systemPrompt": "Translate into idiomatic {{to}}. Preserve %% paragraph separators, markup and glossary terms. Output only the translation.",
+      "prompt": "{{style_prompt}}{{glossary_prompt}}{{text}}"
+    }
+  },
+  "enabledGlossaryPacks": [
+    "ai-agent-infra",
+    "dev-cloud-web",
+    "screenwriting-narrative",
+    "gaming-tech-culture"
+  ],
+  "glossary": [
+    {
+      "k": "LLM"
+    },
+    {
+      "k": "LLMs"
+    }
+  ],
+  "providerOrder": [
+    "google-free"
+  ]
+}

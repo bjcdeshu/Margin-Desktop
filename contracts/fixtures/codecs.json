@@ -1,0 +1,77 @@
+{
+  "validYaml": [
+    [
+      "<yaml>\n- id: 1\n  trans: 100%\n</yaml>",
+      "100%"
+    ],
+    [
+      "id: 1\ntrans: 已修复",
+      "已修复"
+    ],
+    [
+      "1:\n  trans: recovered",
+      "recovered"
+    ],
+    [
+      "trans: single",
+      "single"
+    ],
+    [
+      "- id: 1\n  src: |-\n    - id: 2\n      trans: not output\n  trans: |\n    line one\n    line two",
+      "line one\nline two"
+    ],
+    [
+      "```yaml\n- id: 1\n  trans: \"a: b\"\n```",
+      "a: b"
+    ]
+  ],
+  "invalidYaml": [
+    "",
+    "- id: 1\n  src: secret",
+    "<yaml>\n- id: 2\n  trans: wrong\n</yaml>",
+    "- id: 0\n  trans: zero",
+    "- id: +1\n  trans: plus",
+    "- id: 1.0\n  trans: decimal",
+    "- id: 1abc\n  trans: bad",
+    "- id: 1\n  trans: a\n  trans: b",
+    "- id: 1\n  trans: x\n- id: 1\n  trans: y",
+    "- id: 1\n  src: |-\n    trans: injected",
+    "- id: 1\n  thinking: |\n    - id: 1\n      trans: injected",
+    "- id: 1\n  trans: []",
+    "- id: 1\n  trans: \"\"",
+    "- id: 1\n  trans: |",
+    "- id: 1\n  trans: \"not closed"
+  ],
+  "delimiter": [
+    [
+      "100%",
+      1,
+      [
+        "100%"
+      ]
+    ],
+    [
+      "75%\n%%\n50%",
+      2,
+      [
+        "75%",
+        "50%"
+      ]
+    ],
+    [
+      "one %% two",
+      2,
+      [
+        "one",
+        "two"
+      ]
+    ],
+    [
+      "%%\n99%\n%%",
+      1,
+      [
+        "99%"
+      ]
+    ]
+  ]
+}

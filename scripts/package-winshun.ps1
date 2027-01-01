@@ -1,113 +1,88 @@
 [CmdletBinding()]
 param(
     [switch]$Install,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$CreateStartMenuShortcut
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $RepoRoot   = Split-Path -Parent $PSScriptRoot
-$BuildPs1   = Join-Path $PSScriptRoot "build.ps1"
 $DistDir    = Join-Path $RepoRoot "dist"
 $PluginSrc  = Join-Path $RepoRoot "plugin"
-$MainExe    = Join-Path $DistDir "MarginDesktop.exe"
-$MainCfg    = Join-Path $DistDir "MarginDesktop.exe.config"
+$Manifest   = Get-Content (Join-Path $PluginSrc "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$PluginId   = $Manifest.id
+$Version    = $Manifest.version
 
 if (-not $SkipBuild) {
-    & $BuildPs1
-    if ($LASTEXITCODE -ne 0) {
-        throw "build.ps1 failed with exit code $LASTEXITCODE"
-    }
+    & (Join-Path $PSScriptRoot "build.ps1")
 }
 
+$MainExe = Join-Path $DistDir "MarginDesktop.exe"
 if (-not (Test-Path $MainExe)) {
-    throw "Compiled binary not found: $MainExe"
-}
-
-$ManifestPath = Join-Path $PluginSrc "plugin.json"
-$ManifestObj  = Get-Content -Path $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$PluginId     = [string]$ManifestObj.id
-$PluginVer    = [string]$ManifestObj.version
-
-if ([string]::IsNullOrWhiteSpace($PluginId) -or [string]::IsNullOrWhiteSpace($PluginVer)) {
-    throw "Invalid id or version in $ManifestPath"
-}
-
-Write-Host "[package] Exporting crisp 128x128 PNG icons into plugin/..." -ForegroundColor Cyan
-$IconProc = Start-Process -FilePath $MainExe -ArgumentList @("--export-plugin-icons", $PluginSrc) -PassThru -Wait -WindowStyle Hidden
-if ($IconProc.ExitCode -ne 0) {
-    throw "--export-plugin-icons failed with exit code $($IconProc.ExitCode)"
+    throw "Missing dist\MarginDesktop.exe. Run scripts\build.ps1 first."
 }
 
 $StageDir = Join-Path $DistDir $PluginId
-if (Test-Path $StageDir) {
-    Remove-Item $StageDir -Recurse -Force
-}
+if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-Copy-Item -Path (Join-Path $PluginSrc "plugin.json")   -Destination (Join-Path $StageDir "plugin.json")   -Force
-Copy-Item -Path (Join-Path $PluginSrc "README.md")     -Destination (Join-Path $StageDir "README.md")     -Force
-Copy-Item -Path (Join-Path $PluginSrc "icon.png")      -Destination (Join-Path $StageDir "icon.png")      -Force
-Copy-Item -Path (Join-Path $PluginSrc "icon.dark.png") -Destination (Join-Path $StageDir "icon.dark.png") -Force
-Copy-Item -Path $MainExe                               -Destination (Join-Path $StageDir "MarginDesktop.exe")        -Force
-Copy-Item -Path $MainCfg                               -Destination (Join-Path $StageDir "MarginDesktop.exe.config") -Force
-
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$ArchivePath = Join-Path $DistDir ("{0}-{1}.wsplugin" -f $PluginId, $PluginVer)
-if (Test-Path $ArchivePath) {
-    Remove-Item $ArchivePath -Force
+foreach ($file in @("plugin.json", "icon.png", "icon.dark.png", "README.md")) {
+    $src = Join-Path $PluginSrc $file
+    if (Test-Path $src) {
+        Copy-Item -Path $src -Destination (Join-Path $StageDir $file) -Force
+    }
 }
-[System.IO.Compression.ZipFile]::CreateFromDirectory(
-    $StageDir,
-    $ArchivePath,
-    [System.IO.Compression.CompressionLevel]::Optimal,
-    $false)
+Copy-Item -Path $MainExe -Destination (Join-Path $StageDir "MarginDesktop.exe") -Force
 
-$PkgInfo = Get-Item $ArchivePath
-Write-Host ("[package] OK -> {0} ({1:N1} KB)" -f $ArchivePath, ($PkgInfo.Length / 1KB)) -ForegroundColor Green
-Write-Host ("[package] Staged folder -> {0}" -f $StageDir) -ForegroundColor Green
+$WsPluginPath = Join-Path $DistDir ("{0}-{1}.wsplugin" -f $PluginId, $Version)
+$TempZipPath  = Join-Path $DistDir ("{0}-{1}.zip" -f $PluginId, $Version)
+if (Test-Path $WsPluginPath) { Remove-Item $WsPluginPath -Force }
+if (Test-Path $TempZipPath) { Remove-Item $TempZipPath -Force }
+Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $TempZipPath -Force
+Move-Item -Path $TempZipPath -Destination $WsPluginPath -Force
+Write-Host ("[package] Created {0}" -f $WsPluginPath) -ForegroundColor Green
 
 if ($Install) {
-    $WinShunPluginsRoot = Join-Path $env:LOCALAPPDATA "WinShun\plugins"
-    $TargetDir = Join-Path $WinShunPluginsRoot $PluginId
-    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    $TargetDir = Join-Path $env:LOCALAPPDATA ("WinShun\plugins\" + $PluginId)
+    Write-Host ("[install] Stopping any running MarginDesktop instances before deploying to {0}..." -f $TargetDir) -ForegroundColor Cyan
 
-    # Clean up any temporary scheduled task if one ever existed
-    $LeftoverTasks = @(Get-ScheduledTask -TaskName "MarginDesktop*" -ErrorAction SilentlyContinue)
-    foreach ($t in $LeftoverTasks) {
-        Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    }
-
-    # Stop any running MarginDesktop instance cleanly and wait for exit, then write MarginDesktop.exe FIRST
-    # (before WinShun's 300ms directory ChangeWatcher respawns the eager resident plugin!)
-    $RunningProcs = @(Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue)
-    if ($RunningProcs.Count -gt 0) {
-        Write-Host "[install] Stopping running MarginDesktop instance(s) for hot-update..." -ForegroundColor Yellow
+    # Request graceful shutdown first
+    Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | ForEach-Object {
         try {
-            Start-Process -FilePath $MainExe -ArgumentList @("--quit") -Wait -WindowStyle Hidden | Out-Null
-        }
-        catch {
-        }
-        $WaitSw = [System.Diagnostics.Stopwatch]::StartNew()
-        while ($WaitSw.ElapsedMilliseconds -lt 2500) {
-            if (@(Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue).Count -eq 0) {
-                break
-            }
-            Start-Sleep -Milliseconds 60
-        }
-        Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 80
+            Start-Process -FilePath $MainExe -ArgumentList @("--quit") -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
+        } catch { }
     }
+    Start-Sleep -Milliseconds 600
+    Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 400
 
-    # Copy executable FIRST while unlocked, and plugin.json LAST to trigger WinShun's 300ms ChangeWatcher reload cleanly!
-    $OrderedFiles = @("MarginDesktop.exe", "MarginDesktop.exe.config", "icon.png", "icon.dark.png", "README.md", "plugin.json")
-    foreach ($fileName in $OrderedFiles) {
-        $srcFile = Join-Path $StageDir $fileName
-        if (Test-Path $srcFile) {
-            Copy-Item -Path $srcFile -Destination (Join-Path $TargetDir $fileName) -Force
-        }
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    Get-ChildItem -Path $StageDir | ForEach-Object {
+        Copy-Item -Path $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force
     }
+    # Clean legacy .NET config file if left over from v1.2.0
+    $LegacyCfg = Join-Path $TargetDir "MarginDesktop.exe.config"
+    if (Test-Path $LegacyCfg) { Remove-Item $LegacyCfg -Force -ErrorAction SilentlyContinue }
 
-    Write-Host ("[install] Installed {0} v{1} -> {2}" -f $PluginId, $PluginVer, $TargetDir) -ForegroundColor Green
+    Write-Host ("[install] Deployed MarginDesktop v{0} to {1}" -f $Version, $TargetDir) -ForegroundColor Green
+}
+
+if ($CreateStartMenuShortcut) {
+    $ShortcutExe = if ($Install) {
+        Join-Path $env:LOCALAPPDATA ("WinShun\plugins\" + $PluginId + "\MarginDesktop.exe")
+    } else {
+        $MainExe
+    }
+    $StartDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+    $LnkPath  = Join-Path $StartDir "Margin Desktop.lnk"
+    $Wsh      = New-Object -ComObject WScript.Shell
+    $Lnk      = $Wsh.CreateShortcut($LnkPath)
+    $Lnk.TargetPath = $ShortcutExe
+    $Lnk.Arguments  = "--settings"
+    $Lnk.WorkingDirectory = Split-Path -Parent $ShortcutExe
+    $Lnk.Description = "Margin Desktop Studio & Translation Companion"
+    $Lnk.Save()
+    Write-Host ("[shortcut] Created Start Menu shortcut -> {0}" -f $LnkPath) -ForegroundColor Green
 }

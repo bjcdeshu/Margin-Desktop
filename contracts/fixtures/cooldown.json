@@ -1,0 +1,98 @@
+{
+  "retryAfter": [
+    [
+      null,
+      90
+    ],
+    [
+      "",
+      90
+    ],
+    [
+      "-2",
+      90
+    ],
+    [
+      "5",
+      30
+    ],
+    [
+      "101",
+      101
+    ],
+    [
+      "60.5",
+      61
+    ],
+    [
+      "900",
+      300
+    ],
+    [
+      "invalid",
+      90
+    ]
+  ],
+  "failures": [
+    [
+      401,
+      "captcha",
+      "60",
+      "auth-denied"
+    ],
+    [
+      403,
+      "invalid_api_key at cloudflare",
+      "60",
+      "auth-denied"
+    ],
+    [
+      403,
+      "unauthorized",
+      null,
+      "auth-denied"
+    ],
+    [
+      403,
+      "authentication required",
+      null,
+      "auth-denied"
+    ],
+    [
+      403,
+      "WAF bot detection",
+      null,
+      "challenge-blocked"
+    ],
+    [
+      403,
+      "rate limited",
+      null,
+      "challenge-blocked"
+    ],
+    [
+      403,
+      "blocked",
+      "123",
+      "challenge-blocked"
+    ],
+    [
+      403,
+      "forbidden",
+      "not a date",
+      "auth-denied"
+    ],
+    [
+      429,
+      "slow down",
+      "40",
+      "rate-limited"
+    ],
+    [
+      503,
+      "busy",
+      null,
+      "network"
+    ]
+  ]
+}

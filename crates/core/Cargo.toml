@@ -1,0 +1,15 @@
+[package]
+name = "margin-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+margin-contract.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+url.workspace = true
+thiserror.workspace = true
