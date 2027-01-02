@@ -59,8 +59,27 @@ if ($Install) {
     Start-Sleep -Milliseconds 400
 
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+
+    # Clean up any leftover .old executable from an earlier hot-swap
+    $OldExe = Join-Path $TargetDir "MarginDesktop.exe.old"
+    if (Test-Path $OldExe) { Remove-Item $OldExe -Force -ErrorAction SilentlyContinue }
+
     Get-ChildItem -Path $StageDir | ForEach-Object {
-        Copy-Item -Path $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force
+        $dest = Join-Path $TargetDir $_.Name
+        if ($_.Name -eq "MarginDesktop.exe" -and (Test-Path $dest)) {
+            # Windows allows renaming a running executable even if WinShun already respawned it
+            try {
+                Copy-Item -Path $_.FullName -Destination $dest -Force -ErrorAction Stop
+            } catch {
+                Move-Item -Path $dest -Destination $OldExe -Force
+                Copy-Item -Path $_.FullName -Destination $dest -Force
+                Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 300
+                if (Test-Path $OldExe) { Remove-Item $OldExe -Force -ErrorAction SilentlyContinue }
+            }
+        } else {
+            Copy-Item -Path $_.FullName -Destination $dest -Force
+        }
     }
     # Clean legacy .NET config file if left over from v1.2.0
     $LegacyCfg = Join-Path $TargetDir "MarginDesktop.exe.config"

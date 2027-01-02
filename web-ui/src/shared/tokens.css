@@ -6,10 +6,10 @@
    ========================================================================== */
 
 :root {
-  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
-  --font-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-display: "Inter", "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
-  --font-ed: Georgia, Cambria, "Microsoft YaHei UI", sans-serif;
+  --font-ed: Georgia, Cambria, "Source Serif 4", "Noto Serif SC", "Source Han Serif SC", "MiSans", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
 
   --r-toolbar: 11px;
   --r-pill: 13px;

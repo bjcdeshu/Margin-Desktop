@@ -122,7 +122,7 @@
 
 .rc-src-text {
   margin: 0;
-  font: 400 12.5px/1.6 var(--font-ed);
+  font: 400 12.5px/1.6 var(--font-ui);
   color: var(--text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

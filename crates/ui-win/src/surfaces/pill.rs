@@ -23,7 +23,7 @@ fn layout(
         let family = if mono {
             w!("Cascadia Mono")
         } else {
-            w!("Segoe UI Variable")
+            w!("Inter")
         };
         let fmt: IDWriteTextFormat1 = factory
             .CreateTextFormat(
@@ -74,7 +74,12 @@ impl Pill {
                 .map(|(first, last)| DWRITE_UNICODE_RANGE { first, last });
             builder.AddMapping(
                 &ranges,
-                &[w!("Microsoft YaHei UI").0],
+                &[
+                    w!("MiSans").0,
+                    w!("HarmonyOS Sans SC").0,
+                    w!("Noto Sans SC").0,
+                    w!("Microsoft YaHei UI").0,
+                ],
                 None,
                 PCWSTR::null(),
                 PCWSTR::null(),
@@ -96,7 +101,13 @@ impl Pill {
                     first: 0,
                     last: 0x10ffff,
                 }],
-                &[w!("Segoe UI").0, w!("Microsoft YaHei UI").0],
+                &[
+                    w!("Segoe UI Variable").0,
+                    w!("Segoe UI").0,
+                    w!("MiSans").0,
+                    w!("Noto Sans SC").0,
+                    w!("Microsoft YaHei UI").0,
+                ],
                 None,
                 PCWSTR::null(),
                 PCWSTR::null(),

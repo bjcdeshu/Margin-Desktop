@@ -5,7 +5,7 @@
     "zh": "Margin 翻译与划词",
     "en": "Margin Desktop"
   },
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": {
     "zh": "Rust 原生混血双模桌面翻译伴侣：Win顺搜索框 tr/fy 极速流式翻译、m 控制中心、纯图标光学玻璃划词药丸、Alt+S 框选 OCR/视觉精翻、三击空格原位译写，空闲自动释放 WebView2 与 OCR 会话。",
     "en": "Rust hybrid native desktop translation & OCR resident plugin for WinShun: live tr/fy launcher translation, icon-only optical-glass selection pill, Alt+S PP-OCRv6/Vision, and Triple-Space input quick-translate with browser auto-yield."
