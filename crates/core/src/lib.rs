@@ -11,7 +11,7 @@ pub mod temperature;
 
 pub use cache::{cache_key, PersistentCacheBackend, TranslationCache};
 pub use catalog::*;
-pub use importer::{apply_import, preview_import};
+pub use importer::{apply_import, preview_import, requires_studio_confirmation};
 pub use lang::resolve_bidirectional_target;
 pub use prompt::PromptEngine;
 pub use redact::*;

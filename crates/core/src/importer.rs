@@ -566,6 +566,11 @@ fn parse(
                     continue;
                 }
             }
+            // A fallback can redirect requests even when every primary URL stays put.
+            if old.fallback_provider_id != p.fallback_provider_id {
+                diff.routing_changed += 1;
+                row(&mut diff, "routing", &id, "mod", "备用通道变更");
+            }
             if preserve {
                 if p.api_keys.is_empty() {
                     p.api_keys.clone_from(&old.api_keys);
@@ -647,6 +652,14 @@ fn parse(
         diff,
         replaced_credentials,
     })
+}
+
+/// Browser sync may preview any valid import, but cannot authorize new destinations.
+pub fn requires_studio_confirmation(diff: &SyncPreviewDiff) -> bool {
+    diff.has_secrets
+        || !diff.endpoint_change_warnings.is_empty()
+        || diff.providers_added > 0
+        || diff.routing_changed > 0
 }
 
 pub fn preview_import(

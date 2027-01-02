@@ -34,11 +34,12 @@ describe('ResultCard', () => {
     expect(button.textContent).toBe('译为 自动 (中⇄英)');
   });
 
-  it('streams then finalises markdown into the Quiet Paper body', () => {
+  it('streams then finalises markdown into the Quiet Paper body', async () => {
     const t = setup();
     t.ctl.handle(started());
     expect(t.root.querySelector<HTMLElement>('.skel')!.hidden).toBe(false);
     t.ctl.handle({ type: 'resultRunDelta', runId: 'r1', accumulatedText: '**KV Cache** 量化', providerLabel: 'OpenAI Gateway · gemini-3.5-flash-lite', failoverFrom: null });
+    await new Promise(requestAnimationFrame);
     const md = t.root.querySelector<HTMLElement>('.rc-md')!;
     expect(md.querySelector('strong')?.textContent).toBe('KV Cache');
     expect(md.querySelector('.caret')).not.toBeNull();
@@ -107,12 +108,13 @@ describe('ResultCard', () => {
     window.getSelection()!.removeAllRanges();
   });
 
-  it('shows the failover pill only when failoverFrom is present', () => {
+  it('shows the failover pill only when failoverFrom is present', async () => {
     const t = setup();
     t.ctl.handle(started());
     const pill = t.root.querySelector<HTMLElement>('.fo-pill')!;
     expect(pill.hidden).toBe(true);
     t.ctl.handle({ type: 'resultRunDelta', runId: 'r1', accumulatedText: '部分', providerLabel: 'DeepSeek · deepseek-chat', failoverFrom: 'relay.example.invalid' });
+    await new Promise(requestAnimationFrame);
     expect(pill.hidden).toBe(false);
     expect(pill.textContent).toContain('已切备用通道');
     expect(pill.title).toContain('relay.example.invalid');
@@ -146,7 +148,7 @@ describe('ResultCard', () => {
     t.ctl.handle({ type: 'resultRunCompleted', runId: 'r1', translatedText: 'x', providerLabel: 'p', elapsedMs: 1, cached: false, failoverFrom: null, fallbackNote: null });
     click(byText(t.root, '.act', '存术语'));
     await flush();
-    const form = t.root.querySelector<HTMLFormElement>('.glossary-pop')!;
+    const form = t.root.querySelector<HTMLFormElement>('.glossary-pop form')!;
     const inputs = form.querySelectorAll<HTMLInputElement>('input');
     inputs[0]!.value = 'KV Cache';
     inputs[0]!.dispatchEvent(new Event('input'));
@@ -154,6 +156,29 @@ describe('ResultCard', () => {
     form.requestSubmit();
     expect(t.last('saveGlossaryTerm')).toEqual({ type: 'saveGlossaryTerm', entry: { k: 'KV Cache', v: '', domain: 'AI', caseSensitive: false, enabled: true } });
     expect(t.root.querySelector('.glossary-pop')).toBeNull();
+  });
+
+  it('keeps focus in the modal glossary and restores the opener on Escape or cancel', () => {
+    const t = setup();
+    t.ctl.handle(started());
+    const opener = byText<HTMLButtonElement>(t.root, '.act', '存术语')!;
+    click(opener);
+    const dialog = t.root.querySelector('div[role="dialog"][aria-modal="true"]')!;
+    expect(dialog.querySelector('form')?.hasAttribute('role')).toBe(false);
+    const first = dialog.querySelector('input')!;
+    const cancel = byText(dialog, 'button', '取消')!;
+    expect(document.activeElement).toBe(first);
+    key('Tab', { shiftKey: true }, first);
+    expect(document.activeElement).toBe(cancel);
+    key('Tab', {}, cancel);
+    expect(document.activeElement).toBe(first);
+    key('Escape', {}, first);
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
+    expect(t.sent).toEqual([]);
+    click(opener);
+    click(byText(t.root, 'button', '取消'));
+    expect(document.activeElement).toBe(opener);
   });
 
   it('header drag starts a native surface drag, buttons do not', () => {

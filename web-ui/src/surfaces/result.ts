@@ -8,7 +8,7 @@ import type {
   TranslationScene,
 } from '../shared/contract';
 import { actButton, flashButton, iconButton, toast } from '../shared/controls';
-import { h, isEditable, safeImageSrc, setText, show } from '../shared/dom';
+import { coalesceFrame, h, isEditable, safeImageSrc, setText, show } from '../shared/dom';
 import { fmtMs, languageOptions, targetLangLabel } from '../shared/format';
 import { createGlossaryPopover } from '../shared/glossary-popover';
 import { icon, swapIcon, type IconName } from '../shared/icons';
@@ -92,6 +92,9 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   let pinned = false;
   let srcOpen = true;
   let srcTouched = false;
+  let lastThumbnail: string | null | undefined;
+  let currentIcon: IconName = 'translate';
+  const streamFrame = coalesceFrame(render);
 
   // ---------- Header ----------
   const titleIcon = h('span', { class: 'rc-title-ic' }, icon('translate'));
@@ -199,7 +202,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   const visionBtn = actButton('视觉精翻', 'eye', () => runVision(), 'act accent');
   const glossBtn = actButton('+ 存术语', null, () => {
     const sel = window.getSelection()?.toString() ?? '';
-    glossary.show(sel.length <= 120 ? sel : '');
+    glossary.show(glossBtn, sel.length <= 120 ? sel : '');
   });
   const retryBtn = actButton('重试', 'retry', () => {
     const svg = retryBtn.querySelector('svg');
@@ -232,7 +235,11 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   }
 
   function closeCard(): void {
-    if ((st.status === 'streaming' || st.status === 'pending') && st.runId) ctx.send({ type: 'cancelRun', runId: st.runId });
+    streamFrame.cancel();
+    if ((st.status === 'streaming' || st.status === 'pending') && st.runId) {
+      ctx.send({ type: 'cancelRun', runId: st.runId });
+      st.runId = null;
+    }
     ctx.send({ type: 'closeSurface', surface: ctx.surface });
   }
 
@@ -315,9 +322,14 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
   }
 
   function render(): void {
+    // Starts and terminal events render synchronously, superseding queued deltas.
+    streamFrame.cancel();
     const t = titleFor(st.scene, st.action);
     setText(titleText, t.label);
-    swapIcon(titleIcon, t.icon);
+    if (t.icon !== currentIcon) {
+      swapIcon(titleIcon, t.icon);
+      currentIcon = t.icon;
+    }
     setText(badge, st.ocrBadge ?? '');
     show(badge, !!st.ocrBadge);
     setText(langValue, targetLangLabel(st.resolvedTargetLang || st.targetLang));
@@ -326,13 +338,12 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     const hasSource = !!st.sourceText.trim() || !!st.imageDataUrl;
     show(srcToggle, hasSource);
     show(srcBox, hasSource);
-    const img = safeImageSrc(st.imageDataUrl);
-    if (img) {
-      if (thumb.getAttribute('src') !== img) thumb.src = img;
-      thumb.hidden = false;
-    } else {
-      thumb.removeAttribute('src');
-      thumb.hidden = true;
+    if (st.imageDataUrl !== lastThumbnail) {
+      lastThumbnail = st.imageDataUrl;
+      const img = safeImageSrc(lastThumbnail);
+      if (img) thumb.src = img;
+      else thumb.removeAttribute('src');
+      thumb.hidden = !img;
     }
     setText(srcText, st.sourceText);
     const metaBits: string[] = [];
@@ -424,7 +435,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
           st.text = msg.accumulatedText ?? '';
           st.providerLabel = msg.providerLabel ?? st.providerLabel;
           st.failoverFrom = msg.failoverFrom ?? st.failoverFrom;
-          render();
+          streamFrame.schedule();
           break;
         case 'resultRunCompleted':
           if (msg.runId !== st.runId) return;
@@ -453,6 +464,7 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
       }
     },
     destroy() {
+      streamFrame.cancel();
       document.removeEventListener('keydown', onKey);
       glossary.close();
       closeMenus();

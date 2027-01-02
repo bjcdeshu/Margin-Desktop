@@ -70,7 +70,16 @@ fn asset_response(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         .header("Content-Type", mime)
         .header("Content-Security-Policy", CSP)
         .header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "no-store")
+        // Vite emits only content-hashed files under /assets/. Never cache
+        // bootstrap HTML or errors (including misses for old chunk names).
+        .header(
+            "Cache-Control",
+            if found.is_some() && uri.path().starts_with("/assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-store"
+            },
+        )
         .header("Referrer-Policy", "no-referrer")
         .body(Cow::Borrowed(body))
         .unwrap()
@@ -837,12 +846,26 @@ mod tests {
         for (url, status) in [
             ("margin://app/index.html?surface=studio", 200),
             ("margin://attacker/index.html", 404),
+            ("margin://app/assets/missing.js", 404),
             ("margin://app/../index.html", 404),
             ("https://margin.app/index.html", 404),
         ] {
             let response = asset_response(Request::get(url).body(vec![]).unwrap());
             assert_eq!(response.status(), status);
             assert_eq!(response.headers()["Content-Security-Policy"], CSP);
+            assert_eq!(response.headers()["Cache-Control"], "no-store");
+        }
+        for (path, _, bytes) in ASSETS.iter().filter(|(p, _, _)| p.starts_with("/assets/")) {
+            let response = asset_response(
+                Request::get(format!("margin://app{path}"))
+                    .body(vec![])
+                    .unwrap(),
+            );
+            assert_eq!(
+                response.headers()["Cache-Control"],
+                "public, max-age=31536000, immutable"
+            );
+            assert_eq!(response.body().as_ref(), *bytes);
         }
     }
 }

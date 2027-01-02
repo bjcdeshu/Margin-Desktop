@@ -78,6 +78,24 @@ export function show(el: HTMLElement, visible: boolean): void {
   el.hidden = !visible;
 }
 
+/** Coalesce bursts of cumulative updates; the renderer reads the latest state. */
+export function coalesceFrame(render: () => void) {
+  let frame: number | null = null;
+  return {
+    schedule() {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        render();
+      });
+    },
+    cancel() {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+    },
+  };
+}
+
 /** Accept only inline raster images for thumbnails. */
 export function safeImageSrc(url: string | null | undefined): string | null {
   if (!url) return null;

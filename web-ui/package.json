@@ -1,7 +1,7 @@
 {
   "name": "margin-desktop-web-ui",
   "private": true,
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Margin Desktop v2.0 WebView2 main surfaces (ResultCard, QuickTranslate, Studio). Zero runtime dependencies.",
   "type": "module",
   "scripts": {

@@ -4,7 +4,7 @@ import { icon } from './icons';
 
 export interface GlossaryPopover {
   readonly open: boolean;
-  show(prefillK?: string): void;
+  show(opener: HTMLButtonElement, prefillK?: string): void;
   close(): boolean;
 }
 
@@ -14,16 +14,20 @@ export interface GlossaryPopover {
  */
 export function createGlossaryPopover(host: HTMLElement, send: SendFn, onSaved?: (entry: GlossaryEntry) => void): GlossaryPopover {
   let el: HTMLElement | null = null;
+  let opener: HTMLButtonElement | null = null;
 
   const close = (): boolean => {
     if (!el) return false;
     el.remove();
     el = null;
+    if (opener?.isConnected) opener.focus();
+    opener = null;
     return true;
   };
 
-  const show = (prefillK = ''): void => {
+  const show = (button: HTMLButtonElement, prefillK = ''): void => {
     close();
+    opener = button;
     const k = h('input', { class: 'field', attrs: { type: 'text', placeholder: '如 KV Cache', 'aria-label': '原文', maxlength: 120, spellcheck: 'false' } });
     const v = h('input', { class: 'field', attrs: { type: 'text', placeholder: '留空 = 保留原词不翻译', 'aria-label': '译法', maxlength: 120, spellcheck: 'false' } });
     const domain = h('input', { class: 'field', attrs: { type: 'text', placeholder: '可选 · 如 AI / 医学', 'aria-label': '领域', maxlength: 40, spellcheck: 'false' } });
@@ -41,11 +45,10 @@ export function createGlossaryPopover(host: HTMLElement, send: SendFn, onSaved?:
     k.addEventListener('input', syncState);
     syncState();
 
+    const cancel = h('button', { class: 'ghost-btn', attrs: { type: 'button' }, text: '取消', on: { click: () => close() } });
     const form = h(
       'form',
       {
-        class: 'popover glossary-pop',
-        attrs: { role: 'dialog', 'aria-label': '存术语' },
         on: {
           submit: (e) => {
             e.preventDefault();
@@ -63,6 +66,12 @@ export function createGlossaryPopover(host: HTMLElement, send: SendFn, onSaved?:
               e.preventDefault();
               e.stopPropagation();
               close();
+            } else if (e.key === 'Tab') {
+              const last = save.disabled ? cancel : save;
+              if ((e.shiftKey && e.target === k) || (!e.shiftKey && e.target === last)) {
+                e.preventDefault();
+                (e.shiftKey ? last : k).focus();
+              }
             }
           },
         },
@@ -79,13 +88,16 @@ export function createGlossaryPopover(host: HTMLElement, send: SendFn, onSaved?:
         'div',
         { class: 'form-actions' },
         h('span', { class: 'flex' }),
-        h('button', { class: 'ghost-btn', attrs: { type: 'button' }, text: '取消', on: { click: () => close() } }),
+        cancel,
         save,
       ),
     );
-    el = form;
-    host.appendChild(form);
-    requestAnimationFrame(() => (k.value ? v : k).focus());
+    el = h('div', {
+      class: 'popover glossary-pop',
+      attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': '存术语' },
+    }, form);
+    host.appendChild(el);
+    (k.value ? v : k).focus();
   };
 
   return {

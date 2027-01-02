@@ -2,7 +2,7 @@
 use crate::unavailable;
 use margin_contract::{ErrorCode, MarginError};
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
@@ -46,63 +46,97 @@ fn version(p: &Path) -> (Vec<u64>, bool, Vec<Identifier>) {
     (nums, pre.is_empty(), suffix)
 }
 fn components(root: &Path) -> Vec<PathBuf> {
+    if !verified_path(&root.join("components")) {
+        return Vec::new();
+    }
     let mut dirs: Vec<_> = fs::read_dir(root.join("components"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.join(".ready").is_file())
+        .filter(|p| verified_path(p) && p.join(".ready").is_file())
         .collect();
     dirs.sort_by_cached_key(|p| std::cmp::Reverse(version(p)));
     dirs
 }
+// Callers build candidates from canonical trusted anchors only. Require an exact
+// match, not just a path prefix: neither junctions nor symlinks may redirect a
+// component, the DLL (including its dependency directory), or a model.
+fn verified_path(path: &Path) -> bool {
+    path.is_absolute()
+        && !path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        && path.canonicalize().is_ok_and(|actual| actual == path)
+}
+
+fn files_at(root: &Path) -> Option<Files> {
+    if !verified_path(root) {
+        return None;
+    }
+    let files = Files {
+        dll: root.join("onnxruntime.dll"),
+        det: root.join("ocr/PP-OCRv6_det_tiny.onnx"),
+        rec: root.join("ocr/PP-OCRv6_rec_tiny.onnx"),
+    };
+    for path in [&files.dll, &files.det, &files.rec] {
+        if !verified_path(path) || !path.metadata().is_ok_and(|m| m.is_file() && m.len() > 1024) {
+            return None;
+        }
+    }
+    Some(files)
+}
+
+fn winshun_files(root: &Path) -> Option<Files> {
+    if !verified_path(root) {
+        return None;
+    }
+    components(root)
+        .into_iter()
+        .find_map(|p| files_at(&p))
+        .or_else(|| files_at(root))
+}
+
+#[cfg(windows)]
+fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT},
+    };
+    // SHGetKnownFolderPath allocates a NUL-terminated string with the COM allocator.
+    let path = unsafe {
+        let raw = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = PathBuf::from(OsString::from_wide(raw.as_wide()));
+        CoTaskMemFree(Some(raw.0.cast()));
+        path
+    };
+    if !path.is_absolute() {
+        return None;
+    }
+    path.canonicalize().ok()
+}
+
 pub fn discover() -> Option<Files> {
-    let mut candidates = Vec::new();
-    if let Some(root) = env::var_os("MARGIN_DESKTOP_WINSHUN_DIR") {
-        candidates.push(PathBuf::from(root))
-    }
-    if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        let root = local.join("WinShun");
-        candidates.extend(components(&root));
-        candidates.push(root);
-        candidates.push(local.join("Programs/WinShun"));
-    }
-    if let Some(base) = env::var_os("ProgramFiles") {
-        candidates.push(PathBuf::from(base).join("WinShun"))
-    }
-    candidates.push(PathBuf::from(r"C:\Program Files\WinShun"));
-    if let Some(paths) = env::var_os("PATH") {
-        candidates.extend(env::split_paths(&paths).filter(|p| {
-            p.file_name()
-                .is_some_and(|s| s.eq_ignore_ascii_case("WinShun"))
-                || p.join("WinShun.exe").is_file()
-        }))
-    }
-    for root in candidates {
-        if !root.is_absolute() {
-            continue;
+    // Never use PATH, an environment override or the working directory for code loading.
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramFiles};
+        if let Some(local) = known_folder(&FOLDERID_LocalAppData) {
+            if let Some(files) = winshun_files(&local.join("WinShun"))
+                .or_else(|| files_at(&local.join("Programs/WinShun")))
+            {
+                return Some(files);
+            }
         }
-        if root
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|s| s.eq_ignore_ascii_case("components"))
-            && !root.join(".ready").is_file()
+        if let Some(files) =
+            known_folder(&FOLDERID_ProgramFiles).and_then(|base| files_at(&base.join("WinShun")))
         {
-            continue;
-        }
-        let f = Files {
-            dll: root.join("onnxruntime.dll"),
-            det: root.join("ocr/PP-OCRv6_det_tiny.onnx"),
-            rec: root.join("ocr/PP-OCRv6_rec_tiny.onnx"),
-        };
-        if [&f.dll, &f.det, &f.rec]
-            .iter()
-            .all(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 1024))
-        {
-            return Some(f);
+            return Some(files);
         }
     }
-    None
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    files_at(exe.parent()?)
 }
 #[derive(Default)]
 pub struct PaddleOcrEngine {
@@ -188,6 +222,44 @@ impl PaddleOcrEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_requires_canonical_roots_and_ready_components() {
+        let base = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(format!("ocr-discovery-{}", std::process::id()));
+        let root = base.join("WinShun");
+        let component = root.join("components").join("v2.0");
+        fs::create_dir(&base).unwrap();
+        fs::create_dir_all(component.join("ocr")).unwrap();
+        for file in [
+            "onnxruntime.dll",
+            "ocr/PP-OCRv6_det_tiny.onnx",
+            "ocr/PP-OCRv6_rec_tiny.onnx",
+        ] {
+            fs::write(component.join(file), [0; 1025]).unwrap();
+        }
+        assert!(winshun_files(&root).is_none());
+        fs::write(component.join(".ready"), []).unwrap();
+        assert_eq!(
+            winshun_files(&root).unwrap().dll,
+            component.join("onnxruntime.dll")
+        );
+        assert!(files_at(Path::new(".")).is_none());
+        // Joining to a verbatim Windows path normalizes '..' before the check.
+        let mut traversal = component.join("ocr").into_os_string();
+        traversal.push(std::path::MAIN_SEPARATOR_STR);
+        traversal.push("..");
+        assert!(files_at(Path::new(&traversal)).is_none());
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&component, base.join("redirect")).is_ok() {
+            assert!(files_at(&base.join("redirect")).is_none());
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
     #[test]
     fn versions() {
         assert!(version(Path::new("v2.10.1")) > version(Path::new("2.9.9")));

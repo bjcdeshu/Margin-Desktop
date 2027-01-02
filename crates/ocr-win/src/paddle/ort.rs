@@ -11,7 +11,18 @@ use std::{
     ptr::null_mut,
     rc::Rc,
 };
-use windows_sys::Win32::System::LibraryLoader::LOAD_WITH_ALTERED_SEARCH_PATH;
+use windows_sys::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
+
+// Fail closed to Windows.Media.Ocr if the OS does not support restricted search.
+// A legacy LoadLibrary retry would re-enable the process search path (including CWD).
+const DLL_FLAGS: u32 = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+
+#[test]
+fn dependencies_only_from_runtime_directory_and_system32() {
+    assert_eq!(DLL_FLAGS, 0x100 | 0x800);
+}
 
 type P = *mut c_void;
 type Status = P;
@@ -31,11 +42,11 @@ macro_rules! ort_api {
             fn load(path: &Path) -> Result<Rc<Self>> {
                 type GetApi = unsafe extern "system" fn(u32) -> *const P;
                 type GetBase = unsafe extern "system" fn() -> *const GetApi;
-                // SAFETY: only load an absolute WinShun runtime path. OrtGetApiBase
+                // SAFETY: only load the verified absolute runtime path. OrtGetApiBase
                 // returns a static OrtApiBase whose first field is GetApi. A non-null
                 // v14 table guarantees every entry below, with the exact listed ABI.
                 unsafe {
-                    let dll = Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH)
+                    let dll = Library::load_with_flags(path, DLL_FLAGS)
                         .map_err(|_| invalid())?;
                     let base = dll.get::<GetBase>(b"OrtGetApiBase\0").map_err(|_| invalid())?();
                     let table = base.as_ref().ok_or_else(invalid)?(14);

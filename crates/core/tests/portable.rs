@@ -129,6 +129,47 @@ fn v2_overlay_preserves_web_fields_without_touching_desktop() {
     assert!(second.rows.iter().all(|r| r.kind == "same"));
 }
 #[test]
+fn browser_sync_requires_studio_for_credentials_and_destination_changes() {
+    let (settings, _) = apply_import(
+        &default_desktop_settings(),
+        &fixture("migration")["v2"].to_string(),
+        true,
+        false,
+    )
+    .unwrap();
+    let preview = |v: Value| preview_import(&settings, &v.to_string()).unwrap();
+    let mut provider = serde_json::to_value(&settings.providers["main"]).unwrap();
+    let sync = |p: &Value| preview(json!({"schemaVersion":2,"providers":{"main":p}}));
+    assert!(!requires_studio_confirmation(&sync(&provider)));
+    assert!(!requires_studio_confirmation(&preview(
+        json!({"schemaVersion":2,"targetLang":"fr"})
+    )));
+    for payload in [
+        json!({"schemaVersion":2,"providers":{"local":{"baseUrl":"http://localhost:9000","model":"test"}}}),
+        json!({"schemaVersion":2,"routing":{"selection":"main"}}),
+    ] {
+        let diff = preview(payload);
+        assert!(!diff.has_secrets && diff.endpoint_change_warnings.is_empty());
+        assert!(requires_studio_confirmation(&diff));
+    }
+    provider["fallbackProviderId"] = Value::Null;
+    let fallback = sync(&provider);
+    assert_eq!(fallback.routing_changed, 1);
+    assert!(requires_studio_confirmation(&fallback));
+    for diff in [
+        SyncPreviewDiff {
+            has_secrets: true,
+            ..Default::default()
+        },
+        SyncPreviewDiff {
+            endpoint_change_warnings: vec!["changed".into()],
+            ..Default::default()
+        },
+    ] {
+        assert!(requires_studio_confirmation(&diff));
+    }
+}
+#[test]
 fn legacy_envelope_migration() {
     let (s, d) = apply_import(
         &default_desktop_settings(),

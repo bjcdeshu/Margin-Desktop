@@ -286,7 +286,7 @@ impl Host {
             if token.is_cancelled() || foreground::snapshot().hwnd != hwnd {
                 return;
             }
-            let focus = uia::focused_element().ok();
+            let focus = uia::focused_element_with(uia::UiaQueryMask::Selection).ok();
             if token.is_cancelled() || focus.as_ref().is_some_and(|f| f.is_password) {
                 return;
             }
@@ -457,7 +457,7 @@ impl Draft {
         if foreground::snapshot().hwnd != hwnd {
             return Err(ReadSkip::FocusChanged);
         }
-        let focus = uia::focused_element().ok();
+        let focus = uia::focused_element_with(uia::UiaQueryMask::Draft).ok();
         let context = ForegroundContext {
             hwnd,
             window_class: fg.class_name.clone(),
@@ -557,7 +557,7 @@ impl Draft {
             result.partial,
             &result.translated_text,
             foreground::snapshot().hwnd,
-            uia::focused_element,
+            || uia::focused_element_with(uia::UiaQueryMask::Commit),
         )?;
         // The UIA probe can take 350 ms. Recheck before staging and inside the clipboard STA.
         if cancel.is_cancelled() {

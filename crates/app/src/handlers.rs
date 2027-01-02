@@ -1,6 +1,8 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use margin_core::{importer::plan_import, preview_import, redact_error};
+use margin_core::{
+    importer::plan_import, preview_import, redact_error, requires_studio_confirmation,
+};
 use margin_protocols::native_messaging::NativeHostRequest;
 
 fn delete_term(entries: &mut Vec<GlossaryEntry>, k: &str, domain: Option<&str>) {
@@ -168,9 +170,11 @@ impl Host {
                 if !apply {
                     return Ok(diff);
                 }
-                // Chrome cannot consent to moving existing credentials to a different endpoint.
-                if diff.has_secrets || !diff.endpoint_change_warnings.is_empty() {
-                    return Err("涉及凭据或通道地址变更，请在 Margin Studio 中预览并确认。".into());
+                if requires_studio_confirmation(&diff) {
+                    return Err(
+                        "涉及凭据、新增通道、地址或路由变更，请在 Margin Studio 中预览并确认。"
+                            .into(),
+                    );
                 }
                 self.apply_config(&raw, true, false)
             });

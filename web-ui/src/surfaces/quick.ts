@@ -1,6 +1,6 @@
 import type { ErrorCode, HostToWebMessage, QuickInitSnapshotMsg, SurfaceContext, SurfaceController } from '../shared/contract';
 import { actButton, flashButton, iconButton, kbd, toast } from '../shared/controls';
-import { h, safeImageSrc, setText, show } from '../shared/dom';
+import { coalesceFrame, h, safeImageSrc, setText, show } from '../shared/dom';
 import { fmtMs, inferAutoTargetLang, langLabel, languageOptions, targetLangLabel } from '../shared/format';
 import { createGlossaryPopover } from '../shared/glossary-popover';
 import { icon } from '../shared/icons';
@@ -56,6 +56,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   let attachment: Attachment | null = null;
   /** Monotonic guard: bumped on every image read, removal and host image update. */
   let pasteSeq = 0;
+  const streamFrame = coalesceFrame(renderOut);
   const run = {
     runId: null as string | null,
     resolvedTargetLang: null as string | null,
@@ -192,7 +193,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   const copyBtn = actButton('复制', 'copy', () => copyAll());
   const glossBtn = actButton('+ 存术语', null, () => {
     const sel = window.getSelection()?.toString() ?? '';
-    glossary.show(sel.length <= 120 ? sel : '');
+    glossary.show(glossBtn, sel.length <= 120 ? sel : '');
   });
   const outPane = h(
     'section',
@@ -421,6 +422,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   }
 
   function renderOut(): void {
+    streamFrame.cancel();
     paintLangs();
     const waiting = run.status === 'pending' || (run.status === 'streaming' && !run.text);
     show(empty, run.status === 'idle');
@@ -476,7 +478,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     updateCount();
     renderOut();
     if (m.autoTrigger && (input.value.trim() || attachment?.token)) translate();
-    else input.focus();
+    else if (!glossary.open) input.focus();
   }
 
   // ---------- Events ----------
@@ -521,7 +523,9 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   renderAttachment();
   updateCount();
   renderOut();
-  requestAnimationFrame(() => input.focus());
+  const initialFocus = requestAnimationFrame(() => {
+    if (!el.contains(document.activeElement)) input.focus();
+  });
 
   return {
     el,
@@ -547,7 +551,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
           run.text = msg.accumulatedText ?? '';
           run.providerLabel = msg.providerLabel ?? run.providerLabel;
           run.failoverFrom = msg.failoverFrom ?? run.failoverFrom;
-          renderOut();
+          streamFrame.schedule();
           break;
         case 'resultRunCompleted':
           if (msg.runId !== run.runId) return;
@@ -577,6 +581,8 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
       }
     },
     destroy() {
+      cancelAnimationFrame(initialFocus);
+      streamFrame.cancel();
       document.removeEventListener('keydown', onKey);
       glossary.close();
       closeMenus();

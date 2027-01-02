@@ -5,9 +5,6 @@ import { toast } from './shared/controls';
 import { createHostBridge, type HostBridge } from './shared/ipc';
 import { refreshAllSegs } from './shared/seg';
 import { applyTheme, parseThemeParam, systemPrefersDark } from './shared/theme';
-import { mountQuickTranslate } from './surfaces/quick';
-import { mountResultCard } from './surfaces/result';
-import { mountStudio } from './surfaces/studio/studio';
 
 export const SURFACE_PARAM: Record<string, SurfaceId> = {
   result: 'result-card',
@@ -23,7 +20,7 @@ export interface BootResult {
   surface: SurfaceId;
 }
 
-export function boot(win: Window = window, rootEl?: HTMLElement): BootResult {
+export async function boot(win: Window = window, rootEl?: HTMLElement): Promise<BootResult> {
   const params = new URLSearchParams(win.location.search);
   const surface = SURFACE_PARAM[params.get('surface') ?? 'result'] ?? 'result-card';
   const generation = Number.parseInt(params.get('generation') ?? '0', 10) || 0;
@@ -35,12 +32,18 @@ export function boot(win: Window = window, rootEl?: HTMLElement): BootResult {
 
   const root = rootEl ?? win.document.getElementById('app') ?? win.document.body;
   const ctx: SurfaceContext = { send: bridge.send, surface, generation, hosted: bridge.hosted };
-  const controller =
-    surface === 'quick-translate'
-      ? mountQuickTranslate(root, ctx)
-      : surface === 'studio'
-        ? mountStudio(root, ctx, params.get('panel'))
-        : mountResultCard(root, ctx);
+  // The bridge buffers early pushes while Vite loads this surface and its CSS.
+  let controller: SurfaceController;
+  if (surface === 'quick-translate') {
+    const { mountQuickTranslate } = await import('./surfaces/quick');
+    controller = mountQuickTranslate(root, ctx);
+  } else if (surface === 'studio') {
+    const { mountStudio } = await import('./surfaces/studio/studio');
+    controller = mountStudio(root, ctx, params.get('panel'));
+  } else {
+    const { mountResultCard } = await import('./surfaces/result');
+    controller = mountResultCard(root, ctx);
+  }
 
   bridge.listen((msg: HostToWebMessage) => {
     if (msg.type === 'themeChanged') {
@@ -69,9 +72,13 @@ export function boot(win: Window = window, rootEl?: HTMLElement): BootResult {
 
 const isTest = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
 if (!isTest && typeof window !== 'undefined') {
-  const started = boot();
-  if (!started.bridge.hosted) {
-    // Standalone dev preview: a tiny simulated host, loaded as a separate chunk.
-    void import('./preview/mock-host').then((m) => m.attachMockHost(started.bridge, started.surface));
-  }
+  void boot().then(async ({ bridge, surface }) => {
+    if (import.meta.env.DEV && !bridge.hosted) {
+      const { attachMockHost } = await import('./preview/mock-host');
+      attachMockHost(bridge, surface);
+    }
+  }).catch((err) => {
+    console.error('[margin] failed to load surface', err);
+    toast('error', '界面加载失败');
+  });
 }

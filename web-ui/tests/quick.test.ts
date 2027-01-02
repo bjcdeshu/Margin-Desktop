@@ -184,18 +184,33 @@ describe('QuickTranslate', () => {
     expect(t.input.value).toBe('你好');
   });
 
-  it('streams into the paper pane and shows the failover badge', () => {
+  it('streams into the paper pane and shows the failover badge', async () => {
     const t = setup();
     t.type('Hello');
     key('Enter', { ctrlKey: true }, t.input);
     const runId = t.last('runTranslate')!.runId;
     t.ctl.handle({ type: 'resultRunDelta', runId, accumulatedText: '**你好**', providerLabel: 'DeepSeek', failoverFrom: 'relay.example.invalid' });
+    await new Promise(requestAnimationFrame);
     expect(t.root.querySelector('.qt-md strong')?.textContent).toBe('你好');
     expect(t.root.querySelector<HTMLElement>('.qt-out .fo-pill')!.hidden).toBe(false);
     t.ctl.handle({ type: 'resultRunCompleted', runId, translatedText: '你好', providerLabel: 'DeepSeek', elapsedMs: 2100, cached: false, failoverFrom: 'relay.example.invalid', fallbackNote: null });
     expect(t.root.querySelector('.qt-meta')?.textContent).toBe('DeepSeek · 2.1s');
     click(byText(t.root, '.qt-out .act', '复制'));
     expect(t.last('copyText')).toEqual({ type: 'copyText', text: '你好' });
+  });
+
+  it('initial focus and host snapshots do not steal glossary focus', async () => {
+    const t = setup();
+    t.ctl.handle(started());
+    const opener = byText(t.root, '.qt-out .act', '存术语')!;
+    click(opener);
+    const field = t.root.querySelector('[role="dialog"] input')!;
+    t.ctl.handle({ type: 'quickInitSnapshot', text: 'Hello', targetLang: 'en', imageToken: null, imageDataUrl: null, imageWidth: null, imageHeight: null, ocrBadge: null, autoTrigger: false, canVision: false });
+    expect(document.activeElement).toBe(field);
+    key('Escape', {}, field);
+    await new Promise(requestAnimationFrame);
+    expect(document.activeElement).toBe(opener);
+    expect(t.last('cancelRun')).toBeUndefined();
   });
 
   it('Esc cancels an in-flight run before closing', () => {
