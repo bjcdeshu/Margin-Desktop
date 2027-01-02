@@ -65,20 +65,21 @@ if ($Install) {
     if (Test-Path $OldExe) { Remove-Item $OldExe -Force -ErrorAction SilentlyContinue }
 
     Get-ChildItem -Path $StageDir | ForEach-Object {
-        $dest = Join-Path $TargetDir $_.Name
-        if ($_.Name -eq "MarginDesktop.exe" -and (Test-Path $dest)) {
+        $item = $_
+        $dest = Join-Path $TargetDir $item.Name
+        if ($item.Name -eq "MarginDesktop.exe" -and (Test-Path $dest)) {
             # Windows allows renaming a running executable even if WinShun already respawned it
             try {
-                Copy-Item -Path $_.FullName -Destination $dest -Force -ErrorAction Stop
+                Copy-Item -Path $item.FullName -Destination $dest -Force -ErrorAction Stop
             } catch {
                 Move-Item -Path $dest -Destination $OldExe -Force
-                Copy-Item -Path $_.FullName -Destination $dest -Force
+                Copy-Item -Path $item.FullName -Destination $dest -Force
                 Get-Process -Name "MarginDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
                 Start-Sleep -Milliseconds 300
                 if (Test-Path $OldExe) { Remove-Item $OldExe -Force -ErrorAction SilentlyContinue }
             }
         } else {
-            Copy-Item -Path $_.FullName -Destination $dest -Force
+            Copy-Item -Path $item.FullName -Destination $dest -Force
         }
     }
     # Clean legacy .NET config file if left over from v1.2.0

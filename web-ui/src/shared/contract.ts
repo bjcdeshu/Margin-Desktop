@@ -170,7 +170,13 @@ export interface SyncPreviewDiff {
   rows: SyncDiffRow[];
 }
 
+export interface SelectionSettings {
+  enabled: boolean;
+  triggerMode: 'icon' | 'dot' | 'instant' | 'off';
+}
+
 export interface DesktopSettingsPatch {
+  selection?: SelectionSettings;
   uiColorMode?: UiColorMode;
   targetLang?: string;
   browserAutoYield?: boolean;
@@ -197,6 +203,7 @@ export type WebToHostMessage =
   | { type: 'closeSurface'; surface: SurfaceId }
   | { type: 'minimizeSurface'; surface: SurfaceId }
   | { type: 'startDragSurface'; surface: SurfaceId }
+  | { type: 'startResizeSurface'; surface: SurfaceId }
   | { type: 'togglePin'; surface: SurfaceId; pinned: boolean }
   | {
       type: 'runTranslate';
@@ -298,6 +305,7 @@ export interface StudioSnapshotMsg {
   uiColorMode: UiColorMode;
   targetLang: string;
   routing: SceneRoutingConfig;
+  selection: SelectionSettings;
   desktop: DesktopPreferences;
   providers: RedactedProviderView[];
   healthCards: ChannelHealthCard[];

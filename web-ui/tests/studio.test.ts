@@ -19,6 +19,7 @@ function snapshot(over: Partial<StudioSnapshotMsg> = {}): StudioSnapshotMsg {
   const now = Date.now();
   return {
     type: 'studioSnapshot',
+    selection: { enabled: true, triggerMode: 'icon' },
     runtime: { pid: 1, version: '2.0.0', hostMode: 'tray', connectedWinshun: true, workingSetMb: 14.2, ocrEngineLabel: 'PP-OCRv6', ocrLoaded: false, cacheBytes: 1_887_436, hooksActive: true, hooksPaused: false, browserAutoYield: true, updatedAtUtc: new Date(now).toISOString() },
     uiColorMode: 'system',
     targetLang: 'zh-CN',
@@ -382,6 +383,21 @@ describe('Margin Studio', () => {
     t.ctl.handle(snapshot());
     click(t.root.querySelector('.seg-btn[data-value="night"]'));
     expect(t.last('updateSettings')).toEqual({ type: 'updateSettings', patch: { uiColorMode: 'night' } });
+  });
+
+  it('reflects the desktop selection mode and patches only its trigger settings', () => {
+    const t = setup('keys');
+    t.ctl.handle(snapshot({ selection: { enabled: false, triggerMode: 'icon' } }));
+    const group = t.root.querySelector('[aria-label="桌面划词触发"]')!;
+    const checked = () => group.querySelector('[aria-checked="true"]')?.textContent;
+    expect(checked()).toBe('关闭');
+    t.ctl.handle(snapshot({ selection: { enabled: true, triggerMode: 'dot' } }));
+    expect(checked()).toBe('小浮条');
+    expect(t.last('updateSettings')).toBeUndefined();
+    for (const triggerMode of ['instant', 'off', 'icon']) {
+      click(group.querySelector(`[data-value="${triggerMode}"]`));
+      expect(t.last('updateSettings')).toEqual({ type: 'updateSettings', patch: { selection: { enabled: triggerMode !== 'off', triggerMode } } });
+    }
   });
 
   it('boundary toggles patch the matching DesktopPreferences field', () => {

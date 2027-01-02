@@ -329,27 +329,19 @@ fn legacy(root: &mut Value) {
     alias(root, "sourceLang", &["sourceLanguage"]);
     alias(root, "interfaceLang", &["interfaceLanguage"]);
     alias(root, "glossary", &["terms"]);
-    for (dst, name, enable) in [
-        ("input", "inputRule", "enableInputTranslation"),
-        (
-            "selection",
-            "selectionTranslation",
-            "enableSelectionTranslation",
-        ),
-    ] {
-        let mut rule = json!({});
-        for suffix in ["", ".add", ".modify"] {
-            overlay(&mut rule, &root["generalRule"][format!("{name}{suffix}")]);
-        }
-        overlay(&mut rule, &root[name]);
-        alias(&mut rule, "enabled", &["enable"]);
-        alias(&mut rule, "targetLang", &["targetLanguage"]);
-        if let Some(b) = root[enable].as_bool() {
-            rule["enabled"] = json!(b);
-        }
-        overlay(&mut rule, &root[dst]);
-        root[dst] = rule;
+    let mut input = json!({});
+    for key in ["inputRule", "inputRule.add", "inputRule.modify"] {
+        overlay(&mut input, &root["generalRule"][key]);
     }
+    overlay(&mut input, &root["inputRule"]);
+    alias(&mut input, "targetLang", &["targetLanguage"]);
+    alias(
+        &mut input,
+        "fallbackTargetLang",
+        &["fallbackTargetLanguage"],
+    );
+    overlay(&mut input, &root["input"]);
+    root["input"] = input;
     if let Some(style) = root["generalRule"]["styleGuide"].as_str() {
         root["webpage"]["styleGuide"] = json!(style);
     }
@@ -455,7 +447,7 @@ fn parse(
     }
     diff.schema_version = if is_legacy { 1 } else { 2 };
     diff.source_label = format!("Margin v{}", diff.schema_version);
-    for key in ["routing", "input", "selection", "webpage"] {
+    for key in ["routing", "input", "webpage"] {
         if !root[key].is_null() && !root[key].is_object() {
             return Err(invalid());
         }
@@ -483,9 +475,14 @@ fn parse(
             merged[k] = value.clone();
         }
     }
-    for section in ["webpage", "input", "selection", "routing"] {
+    // Selection and input triggers belong to this desktop, not the browser profile.
+    for section in ["webpage", "input", "routing"] {
         if let Some(obj) = root[section].as_object() {
             for (k, val) in obj {
+                if section == "input" && !matches!(k.as_str(), "targetLang" | "fallbackTargetLang")
+                {
+                    continue;
+                }
                 if merged[section].get(k).is_none() && !(section == "webpage" && k == "styleGuide")
                 {
                     continue;

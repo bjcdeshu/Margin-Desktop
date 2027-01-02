@@ -150,6 +150,7 @@ export function attachMockHost(bridge: HostBridge, surface: SurfaceId): void {
           push({ type: 'themeChanged', dark, mode: p.uiColorMode });
         }
         if (p.routing) studio.routing = p.routing;
+        if (p.selection) studio.selection = p.selection;
         if (p.hotkeys) studio.desktop.hotkeys = p.hotkeys;
         if (p.pausedHooks !== undefined) {
           studio.desktop.pausedHooks = p.pausedHooks;
@@ -248,6 +249,7 @@ function makeStudioSnapshot(): StudioSnapshotMsg {
   ];
   return {
     type: 'studioSnapshot',
+    selection: { enabled: true, triggerMode: 'icon' },
     runtime: {
       pid: 4242,
       version: '2.0.0',

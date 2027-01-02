@@ -181,6 +181,16 @@ describe('ResultCard', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('starts native card resizing only on a primary grip press', () => {
+    const t = setup();
+    const grip = t.root.querySelector('[aria-label="调整卡片大小"]')!;
+    grip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 2 }));
+    expect(t.last('startResizeSurface')).toBeUndefined();
+    grip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    expect(t.last('startResizeSurface')).toEqual({ type: 'startResizeSurface', surface: 'result-card' });
+    expect(t.last('startDragSurface')).toBeUndefined();
+  });
+
   it('header drag starts a native surface drag, buttons do not', () => {
     const t = setup();
     const head = t.root.querySelector('.rc-head')!;

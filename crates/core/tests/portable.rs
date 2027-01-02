@@ -123,10 +123,31 @@ fn v2_overlay_preserves_web_fields_without_touching_desktop() {
     assert_eq!(merged.prompt_system_version, Some(7));
     assert_eq!(merged.enabled_glossary_packs, ["dev-cloud-web"]);
     assert_eq!(merged.input.target_lang, "ja");
-    assert_eq!(merged.selection.trigger_mode, SelectionTriggerMode::Dot);
+    assert_eq!(merged.selection, s.selection);
     assert_eq!(merged.routing.selection, "backup");
     let second = preview_import(&merged, &raw).unwrap();
     assert!(second.rows.iter().all(|r| r.kind == "same"));
+}
+#[test]
+fn browser_sync_only_shares_input_languages_not_desktop_triggers() {
+    let desktop = default_desktop_settings();
+    let raw = json!({
+        "schemaVersion": 2,
+        "selection": {"enabled": false, "triggerMode": "off"},
+        "input": {"enabled": false, "tripleSpaceTrigger": false, "tripleSpaceWindowMs": 99,
+                  "targetLang": "ja", "fallbackTargetLang": "fr"}
+    });
+    let (merged, diff) = apply_import(&desktop, &raw.to_string(), true, false).unwrap();
+    assert!(merged.selection.enabled);
+    assert_eq!(merged.selection.trigger_mode, SelectionTriggerMode::Icon);
+    assert!(merged.input.enabled && merged.input.triple_space_trigger);
+    assert_eq!(
+        merged.input.triple_space_window_ms,
+        desktop.input.triple_space_window_ms
+    );
+    assert_eq!(merged.input.target_lang, "ja");
+    assert_eq!(merged.input.fallback_target_lang, "fr");
+    assert_eq!(diff.rows.len(), 2);
 }
 #[test]
 fn browser_sync_requires_studio_for_credentials_and_destination_changes() {
@@ -193,8 +214,8 @@ fn legacy_envelope_migration() {
     assert_eq!(s.providers["other"].endpoints.len(), 2);
     assert_eq!(s.assistants["author"].codec, PromptCodecId::Delimiter);
     assert_eq!(s.input.target_lang, "ko");
-    assert!(!s.input.enabled);
-    assert_eq!(s.selection.trigger_mode, SelectionTriggerMode::Instant);
+    assert!(s.input.enabled && s.input.triple_space_trigger);
+    assert_eq!(s.selection, SelectionSettings::default());
     assert!(s
         .glossary
         .iter()

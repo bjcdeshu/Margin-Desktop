@@ -66,6 +66,25 @@ export function createPrefsPanel(env: StudioEnv): Panel {
     return h('div', { class: 'pref-row' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: t.label }), h('span', { class: 'sub', text: t.sub })), sw.el);
   });
 
+  const selectionSeg = createSeg<'icon' | 'instant' | 'off'>({
+    options: [
+      { value: 'icon', label: '小浮条' },
+      { value: 'instant', label: '划完直译' },
+      { value: 'off', label: '关闭' },
+    ],
+    value: 'icon',
+    ariaLabel: '桌面划词触发',
+    size: 'sm',
+    onChange: (triggerMode) => env.send({ type: 'updateSettings', patch: { selection: { enabled: triggerMode !== 'off', triggerMode } } }),
+  });
+  const selectionRow = h(
+    'div',
+    { class: 'pref-row selection-pref' },
+    h('span', { class: 'nm', text: '桌面划词触发' }),
+    selectionSeg.el,
+    h('span', { class: 'sub', text: '选中桌面文字后弹出小浮条或直接翻译（与浏览器扩展独立）' }),
+  );
+
   const themeSeg = createSeg<UiColorMode>({
     options: [
       { value: 'system', label: '跟随系统', icon: 'monitor' },
@@ -131,7 +150,7 @@ export function createPrefsPanel(env: StudioEnv): Panel {
         'div',
         { class: 'col' },
         h('div', { class: 'st-label', text: '智能边界' }),
-        h('div', { class: 'bento' }, ...toggleRows),
+        h('div', { class: 'bento' }, selectionRow, ...toggleRows),
         h('div', { class: 'st-label', text: '自定义风格指南' }),
         h('div', { class: 'bento guide-card' }, guide, h('div', { class: 'guide-foot' }, guideNote, h('span', { class: 'flex' }), guideSave)),
       ),
@@ -196,6 +215,8 @@ export function createPrefsPanel(env: StudioEnv): Panel {
       renderHotkeys();
     }
     for (const t of TOGGLES) switches.get(t.key)?.set(!!s.desktop[t.key]);
+    const { enabled, triggerMode } = s.selection;
+    selectionSeg.set(!enabled || triggerMode === 'off' ? 'off' : triggerMode === 'instant' ? 'instant' : 'icon', { silent: true });
     themeSeg.set(s.uiColorMode, { silent: true });
 
     const ok = String(s.desktop.ocrIdleUnloadSecs);
@@ -221,6 +242,7 @@ export function createPrefsPanel(env: StudioEnv): Panel {
       if (msg.type === 'themeChanged') themeSeg.set(msg.mode, { silent: true });
     },
     onShow() {
+      selectionSeg.refresh();
       themeSeg.refresh();
     },
   };

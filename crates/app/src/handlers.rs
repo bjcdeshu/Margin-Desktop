@@ -16,7 +16,7 @@ fn patch_settings(s: &mut DesktopSettings, patch: DesktopSettingsPatch) {
             $(if let Some(value) = patch.$key { $dest.$key = value; })*
         };
     }
-    apply!(s, ui_color_mode, target_lang, routing);
+    apply!(s, ui_color_mode, target_lang, routing, selection);
     apply!(
         s.desktop,
         browser_auto_yield,
@@ -223,6 +223,7 @@ impl Host {
             // converts a successful native file dialog into PreviewImportJson below.
             MinimizeSurface { .. }
             | StartDragSurface { .. }
+            | StartResizeSurface { .. }
             | TogglePin { .. }
             | PickImportFile => (),
             RunTranslate {

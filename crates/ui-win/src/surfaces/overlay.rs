@@ -561,7 +561,7 @@ impl State {
                             SetForegroundWindow(h);
                             SetFocus(h);
                         }
-                        self.paint();
+                        self.paint(true);
                     } else {
                         let _ = self.events.send(Event::RegionCancelled);
                     }
@@ -570,9 +570,9 @@ impl State {
             },
         }
     }
-    fn paint(&self) {
-        if let Some(region) = &self.capture {
-            region.paint(self.region.0)
+    fn paint(&mut self, full: bool) {
+        if let Some(region) = &mut self.capture {
+            region.paint(self.region.0, full)
         }
     }
     fn finish(&mut self, commit: bool) {
@@ -599,8 +599,33 @@ impl State {
                     self.finish(false)
                 }
                 CANCEL | WM_RBUTTONDOWN => self.finish(false),
-                PAINT => self.paint(),
-                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE => {
+                PAINT => self.paint(true),
+                WM_MOUSEMOVE => {
+                    let mut latest = p;
+                    unsafe {
+                        let mut next = std::mem::zeroed();
+                        // Check the unfiltered head first: a filtered peek alone could
+                        // jump over a pending release, cancellation or key press.
+                        while PeekMessageW(&mut next, null_mut(), 0, 0, PM_NOREMOVE) != 0
+                            && next.hwnd == h
+                            && next.message == WM_MOUSEMOVE
+                            && PeekMessageW(&mut next, h, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE)
+                                != 0
+                        {
+                            // WM_QUIT bypasses message filters even during a drag.
+                            if next.message == WM_QUIT {
+                                PostQuitMessage(next.wParam as i32);
+                                break;
+                            }
+                            latest = point(next.lParam);
+                        }
+                    }
+                    if let Some(r) = &mut self.capture {
+                        r.update(latest, false);
+                    }
+                    self.paint(false);
+                }
+                WM_LBUTTONDOWN | WM_LBUTTONUP => {
                     let down = msg.message == WM_LBUTTONDOWN;
                     if down {
                         unsafe {
@@ -613,7 +638,7 @@ impl State {
                     if msg.message == WM_LBUTTONUP {
                         self.finish(true)
                     } else {
-                        self.paint()
+                        self.paint(false)
                     }
                 }
                 _ => return false,

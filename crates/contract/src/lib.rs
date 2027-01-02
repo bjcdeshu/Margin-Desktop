@@ -801,6 +801,8 @@ pub enum NativeOverlayEvent {
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettingsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<SelectionSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_color_mode: Option<UiColorMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_lang: Option<String>,
@@ -847,6 +849,9 @@ pub enum WebToHostMessage {
         surface: SurfaceId,
     },
     StartDragSurface {
+        surface: SurfaceId,
+    },
+    StartResizeSurface {
         surface: SurfaceId,
     },
     TogglePin {
@@ -1024,6 +1029,8 @@ pub enum HostToWebMessage {
         #[serde(rename = "targetLang")]
         target_lang: String,
         routing: SceneRoutingConfig,
+        #[serde(default)]
+        selection: SelectionSettings,
         desktop: DesktopPreferences,
         providers: Vec<RedactedProviderView>,
         #[serde(rename = "healthCards")]

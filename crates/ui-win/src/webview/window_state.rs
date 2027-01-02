@@ -107,11 +107,19 @@ pub(super) fn resolve_window_bounds(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
     quick_translate: Option<WindowBounds>,
     studio: Option<WindowBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    result_card_size: Option<WindowSize>,
 }
 
 pub(super) struct WindowState {
@@ -155,9 +163,24 @@ impl WindowState {
         };
         if *slot != Some(bounds) {
             *slot = Some(bounds);
-            self.dirty = true;
-            self.flush_at = Some(Instant::now() + Duration::from_millis(500));
+            self.mark_dirty();
         }
+    }
+
+    pub(super) fn get_card_size(&self) -> Option<WindowSize> {
+        self.saved.result_card_size
+    }
+
+    pub(super) fn record_card_size(&mut self, size: WindowSize) {
+        if size.width >= 200 && size.height >= 200 && self.saved.result_card_size != Some(size) {
+            self.saved.result_card_size = Some(size);
+            self.mark_dirty();
+        }
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.flush_at = Some(Instant::now() + Duration::from_millis(500));
     }
 
     pub(super) fn flush(&mut self) {
@@ -353,6 +376,38 @@ mod tests {
         assert_eq!(state.get(ResultCard), None);
         assert_eq!(state.get(QuickTranslate), Some(SAVED));
         assert_eq!(state.flush_at, due);
+    }
+
+    #[test]
+    fn card_roundtrip_saves_size_only_and_preserves_existing_bounds() {
+        let root = std::env::temp_dir().join(format!("margin-card-{}", std::process::id()));
+        let profile = root.join("WebView2");
+        let mut state = WindowState::load(&profile);
+        let studio = WindowBounds { x: 120, ..SAVED };
+        state.record(QuickTranslate, SAVED);
+        state.record(Studio, studio);
+        state.flush();
+        let mut state = WindowState::load(&profile);
+        assert_eq!(state.get_card_size(), None);
+        let card = WindowSize {
+            width: 610,
+            height: 420,
+        };
+        state.record_card_size(card);
+        state.record_card_size(WindowSize { width: 199, ..card });
+        state.record_card_size(WindowSize { height: 0, ..card });
+        state.flush();
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state.path).unwrap()).unwrap();
+        assert_eq!(
+            json["resultCardSize"],
+            serde_json::json!({"width":610,"height":420})
+        );
+        let restored = WindowState::load(&profile);
+        assert_eq!(restored.get_card_size(), Some(card));
+        assert_eq!(restored.get(QuickTranslate), Some(SAVED));
+        assert_eq!(restored.get(Studio), Some(studio));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

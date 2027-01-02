@@ -222,7 +222,18 @@ export function mountResultCard(root: HTMLElement, ctx: SurfaceContext): Surface
     copyBtn,
   );
 
-  const el = h('section', { class: 'surface surface-result', attrs: { 'aria-label': 'Margin 译文卡片' } }, header, srcToggle, srcBox, body, footer);
+  const grip = h('button', {
+    class: 'rc-resize',
+    attrs: { type: 'button', 'aria-label': '调整卡片大小' },
+    on: {
+      mousedown: (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        ctx.send({ type: 'startResizeSurface', surface: ctx.surface });
+      },
+    },
+  });
+  const el = h('section', { class: 'surface surface-result', attrs: { 'aria-label': 'Margin 译文卡片' } }, header, srcToggle, srcBox, body, footer, grip);
   root.replaceChildren(el);
   const glossary = createGlossaryPopover(el, ctx.send, (entry) => toast('ok', entry.v ? `已存术语：${entry.k} → ${entry.v}` : `已存术语：${entry.k}（保留原词）`));
 

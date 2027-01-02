@@ -1,5 +1,7 @@
 use super::{
-    window_state::{resolve_window_bounds, selected_work_area, WindowBounds, WindowState},
+    window_state::{
+        resolve_window_bounds, selected_work_area, WindowBounds, WindowSize, WindowState,
+    },
     *,
 };
 use margin_contract::{PhysicalPoint, WebToHostMessage as FromWeb};
@@ -171,7 +173,7 @@ struct Layout {
 impl Layout {
     fn for_surface(id: SurfaceId) -> Self {
         let (name, default, min, bias) = match id {
-            SurfaceId::ResultCard => ("result-card", (470, 320), (380, 160), 0),
+            SurfaceId::ResultCard => ("result-card", (500, 360), (380, 220), 0),
             SurfaceId::QuickTranslate => ("quick-translate", (880, 460), (680, 380), 42),
             SurfaceId::Studio => ("studio", (960, 640), (860, 560), 48),
         };
@@ -181,6 +183,32 @@ impl Layout {
             min,
             bias,
         }
+    }
+
+    fn card_sizes(
+        &self,
+        work: PhysicalRect,
+        scale: f32,
+        saved: Option<WindowSize>,
+    ) -> (WindowSize, WindowSize) {
+        let px = |n: u32| (n as f32 * scale).round() as u32;
+        let max_width = (work.width - px(16) as i32).max(1) as u32;
+        let max_height = (i64::from(work.height) * 85 / 100).max(1) as u32;
+        let min = WindowSize {
+            width: px(self.min.0).min(max_width),
+            height: px(self.min.1).min(max_height),
+        };
+        let size = saved.unwrap_or_else(|| WindowSize {
+            width: px(self.default.0),
+            height: px(self.default.1),
+        });
+        (
+            min,
+            WindowSize {
+                width: size.width.clamp(min.width, max_width),
+                height: size.height.clamp(min.height, max_height),
+            },
+        )
     }
 
     fn place(&self, window: &Window, saved: Option<WindowBounds>) {
@@ -275,7 +303,7 @@ impl View {
             .with_focused(false)
             .with_decorations(false)
             .with_skip_taskbar(card)
-            .with_resizable(!card)
+            .with_resizable(true)
             .with_inner_size(LogicalSize::new(layout.default.0, layout.default.1))
             .with_min_inner_size(LogicalSize::new(layout.min.0, layout.min.1))
             .build(target)?;
@@ -332,16 +360,17 @@ impl View {
         self.window.hwnd() as HWND
     }
     fn remember(&self, id: SurfaceId, state: &mut WindowState) {
-        if id == SurfaceId::ResultCard
-            || self.deadline.is_some()
-            || !self.window.is_visible()
-            || self.window.is_minimized()
-        {
+        if self.deadline.is_some() || !self.window.is_visible() || self.window.is_minimized() {
             return;
         }
         // Query both together: queued startup/DPI events can carry stale coordinates.
-        if let Ok(pos) = self.window.outer_position() {
-            let size = self.window.outer_size();
+        let size = self.window.outer_size();
+        if id == SurfaceId::ResultCard {
+            state.record_card_size(WindowSize {
+                width: size.width,
+                height: size.height,
+            });
+        } else if let Ok(pos) = self.window.outer_position() {
             state.record(
                 id,
                 WindowBounds {
@@ -353,7 +382,7 @@ impl View {
             );
         }
     }
-    fn show(&mut self, id: SurfaceId, anchor: Option<PhysicalRect>, saved: Option<WindowBounds>) {
+    fn show(&mut self, id: SurfaceId, anchor: Option<PhysicalRect>, state: &WindowState) {
         let was_hidden = self.deadline.take().is_some();
         let hwnd = self.hwnd();
         if id == SurfaceId::ResultCard {
@@ -368,15 +397,16 @@ impl View {
                 }
             });
             let m = monitor_from_rect(r);
-            let px = |n: f32| (n * m.scale()).round() as i32;
-            let (w, h) = (
-                px(470.).min((m.work.width - px(16.)).max(1)),
-                px(320.).min((m.work.height * 7 / 10).max(1)),
-            );
-            let PhysicalPoint { x, y } = compute_result_card_anchor(m.work, r, w, h, px(8.), 0);
+            let (min, size) =
+                Layout::for_surface(id).card_sizes(m.work, m.scale(), state.get_card_size());
+            let (w, h) = (size.width as i32, size.height as i32);
+            let gap = (8. * m.scale()).round() as i32;
+            let PhysicalPoint { x, y } = compute_result_card_anchor(m.work, r, w, h, gap, 0);
             self.window.set_outer_position(PhysicalPosition::new(x, y));
             self.window
-                .set_inner_size(PhysicalSize::new(w as u32, h as u32));
+                .set_min_inner_size(Some(PhysicalSize::new(min.width, min.height)));
+            self.window
+                .set_inner_size(PhysicalSize::new(size.width, size.height));
             unsafe {
                 SetWindowPos(
                     hwnd,
@@ -402,7 +432,7 @@ impl View {
             let _ = self.web.set_visible(true);
         } else {
             if was_hidden {
-                Layout::for_surface(id).place(&self.window, saved);
+                Layout::for_surface(id).place(&self.window, state.get(id));
             }
             self.window.set_minimized(false);
             self.window.set_visible(true);
@@ -528,19 +558,19 @@ impl State {
                     v.window.set_always_on_top(pinned);
                 }
             }
-            FromWeb::StartDragSurface { surface } => {
+            FromWeb::StartDragSurface { surface } | FromWeb::StartResizeSurface { surface } => {
                 if surface == id {
+                    let hit = if matches!(msg, FromWeb::StartResizeSurface { .. }) {
+                        HTBOTTOMRIGHT
+                    } else {
+                        HTCAPTION
+                    };
                     unsafe {
                         ReleaseCapture();
                         let mut cursor = std::mem::zeroed();
                         GetCursorPos(&mut cursor);
                         let position = (cursor.x as u16 as u32) | ((cursor.y as u16 as u32) << 16);
-                        SendMessageW(
-                            v.hwnd(),
-                            WM_NCLBUTTONDOWN,
-                            HTCAPTION as _,
-                            position as isize,
-                        );
+                        SendMessageW(v.hwnd(), WM_NCLBUTTONDOWN, hit as _, position as isize);
                     }
                 }
                 return;
@@ -664,7 +694,7 @@ impl Shell {
                             state.lifecycle.show(id);
                         }
                         if let Some(v) = state.views.get_mut(&id) {
-                            v.show(id, anchor, saved)
+                            v.show(id, anchor, &state.windows)
                         }
                     }
                     UiCommand::Hide(id) => {
@@ -823,6 +853,51 @@ mod tests {
         state.start -= Duration::from_secs(120);
         state.reap();
         assert!(state.views.is_empty());
+    }
+
+    #[test]
+    fn card_size_scales_defaults_but_clamps_saved_physical_pixels() {
+        let layout = Layout::for_surface(SurfaceId::ResultCard);
+        let work = PhysicalRect {
+            left: -1600,
+            top: -50,
+            width: 1600,
+            height: 1000,
+        };
+        let (min, default) = layout.card_sizes(work, 1.5, None);
+        assert_eq!(
+            min,
+            WindowSize {
+                width: 570,
+                height: 330
+            }
+        );
+        assert_eq!(
+            default,
+            WindowSize {
+                width: 750,
+                height: 540
+            }
+        );
+        let saved = WindowSize {
+            width: 810,
+            height: 450,
+        };
+        assert_eq!(layout.card_sizes(work, 1.5, Some(saved)).1, saved);
+        let tiny = PhysicalRect {
+            width: 400,
+            height: 300,
+            ..work
+        };
+        let (min, size) = layout.card_sizes(tiny, 1.5, Some(saved));
+        assert_eq!(
+            min,
+            WindowSize {
+                width: 376,
+                height: 255
+            }
+        );
+        assert_eq!(size, min);
     }
 
     #[test]

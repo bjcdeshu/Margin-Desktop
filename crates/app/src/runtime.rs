@@ -377,6 +377,7 @@ impl Host {
                 ui_color_mode: s.ui_color_mode,
                 target_lang: s.target_lang.clone(),
                 routing: s.routing.clone(),
+                selection: s.selection.clone(),
                 desktop: s.desktop.clone(),
                 providers: self.engine.provider_views(),
                 health_cards: self.engine.health_cards(),
