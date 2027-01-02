@@ -1,7 +1,10 @@
-use super::*;
+use super::{
+    window_state::{resolve_window_bounds, selected_work_area, WindowBounds, WindowState},
+    *,
+};
 use margin_contract::{PhysicalPoint, WebToHostMessage as FromWeb};
 use margin_protocols::interaction::{compute_result_card_anchor, SurfaceLifecycleFsm};
-use margin_win32::foreground::{is_system_dark_theme, monitor_from_rect};
+use margin_win32::foreground::{is_system_dark_theme, monitor_from_point, monitor_from_rect};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -150,6 +153,90 @@ fn pick_import(hwnd: HWND) -> io::Result<Option<String>> {
         Ok(Some(text.trim_start_matches('\u{feff}').to_string()))
     }
 }
+struct Layout {
+    name: &'static str,
+    default: (u32, u32),
+    min: (u32, u32),
+    bias: i32,
+}
+impl Layout {
+    fn for_surface(id: SurfaceId) -> Self {
+        let (name, default, min, bias) = match id {
+            SurfaceId::ResultCard => ("result-card", (470, 320), (380, 160), 0),
+            SurfaceId::QuickTranslate => ("quick-translate", (880, 460), (680, 380), 42),
+            SurfaceId::Studio => ("studio", (960, 640), (860, 560), 48),
+        };
+        Self {
+            name,
+            default,
+            min,
+            bias,
+        }
+    }
+
+    fn place(&self, window: &Window, saved: Option<WindowBounds>) {
+        let mut cursor = unsafe { std::mem::zeroed() };
+        unsafe { GetCursorPos(&mut cursor) };
+        let active = monitor_from_point(PhysicalPoint {
+            x: cursor.x,
+            y: cursor.y,
+        });
+        // Tao's Windows backend uses EnumDisplayMonitors. Resolve work areas (not
+        // full display sizes) with the same taskbar inset as the cursor monitor.
+        let monitors: Vec<_> = window
+            .available_monitors()
+            .map(|m| {
+                let p = m.position();
+                monitor_from_point(PhysicalPoint { x: p.x, y: p.y })
+            })
+            .collect();
+        let areas: Vec<_> = monitors.iter().map(|m| m.work).collect();
+        let work = selected_work_area(saved, active.work, &areas);
+        if work.width <= 0 || work.height <= 0 {
+            return;
+        }
+        let scale = monitors
+            .iter()
+            .find(|m| m.work == work)
+            .copied()
+            .unwrap_or(active)
+            .scale();
+        let b = resolve_window_bounds(
+            saved,
+            self.default,
+            self.min,
+            active.work,
+            scale,
+            &areas,
+            self.bias,
+        );
+        // Move first: WM_DPICHANGED may resize a window crossing between monitors.
+        let pos = PhysicalPosition::new(b.x, b.y);
+        window.set_outer_position(pos);
+        window.set_min_inner_size(Some(LogicalSize::new(
+            f64::from(self.min.0).min(f64::from(work.width) / f64::from(scale)),
+            f64::from(self.min.1).min(f64::from(work.height) / f64::from(scale)),
+        )));
+        let size = PhysicalSize::new(b.width, b.height);
+        window.set_inner_size(size);
+        // Tao 0.30 can add non-client padding to a shadowed borderless window.
+        // Keep the shadow, but don't let that padding accumulate on every reopen.
+        if window.outer_size() != size || window.outer_position().ok() != Some(pos) {
+            unsafe {
+                SetWindowPos(
+                    window.hwnd() as HWND,
+                    std::ptr::null_mut(),
+                    b.x,
+                    b.y,
+                    b.width as i32,
+                    b.height as i32,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
+}
+
 struct View {
     web: WebView,
     _context: WebContext,
@@ -168,12 +255,10 @@ impl View {
         id: SurfaceId,
         generation: u64,
         dark: bool,
+        saved: Option<WindowBounds>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let (name, w, h, mw, mh) = match id {
-            SurfaceId::ResultCard => ("result-card", 470, 320, 380, 160),
-            SurfaceId::QuickTranslate => ("quick-translate", 980, 500, 720, 420),
-            SurfaceId::Studio => ("studio", 1140, 740, 960, 640),
-        };
+        let layout = Layout::for_surface(id);
+        let name = layout.name;
         let card = id == SurfaceId::ResultCard;
         let window = WindowBuilder::new()
             .with_title("Margin Desktop")
@@ -182,8 +267,8 @@ impl View {
             .with_decorations(false)
             .with_skip_taskbar(card)
             .with_resizable(!card)
-            .with_inner_size(LogicalSize::new(w, h))
-            .with_min_inner_size(LogicalSize::new(mw, mh))
+            .with_inner_size(LogicalSize::new(layout.default.0, layout.default.1))
+            .with_min_inner_size(LogicalSize::new(layout.min.0, layout.min.1))
             .build(target)?;
         let hwnd = window.hwnd() as HWND;
         if card {
@@ -195,6 +280,8 @@ impl View {
                         | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as i32,
                 );
             }
+        } else {
+            layout.place(&window, saved);
         }
         theme(hwnd, dark);
         let url = format!("margin://app/index.html?surface={name}&generation={generation}");
@@ -235,8 +322,30 @@ impl View {
     fn hwnd(&self) -> HWND {
         self.window.hwnd() as HWND
     }
-    fn show(&mut self, id: SurfaceId, anchor: Option<PhysicalRect>) {
-        self.deadline = None;
+    fn remember(&self, id: SurfaceId, state: &mut WindowState) {
+        if id == SurfaceId::ResultCard
+            || self.deadline.is_some()
+            || !self.window.is_visible()
+            || self.window.is_minimized()
+        {
+            return;
+        }
+        // Query both together: queued startup/DPI events can carry stale coordinates.
+        if let Ok(pos) = self.window.outer_position() {
+            let size = self.window.outer_size();
+            state.record(
+                id,
+                WindowBounds {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                },
+            );
+        }
+    }
+    fn show(&mut self, id: SurfaceId, anchor: Option<PhysicalRect>, saved: Option<WindowBounds>) {
+        let was_hidden = self.deadline.take().is_some();
         let hwnd = self.hwnd();
         if id == SurfaceId::ResultCard {
             let r = anchor.unwrap_or_else(|| unsafe {
@@ -283,6 +392,9 @@ impl View {
             }
             let _ = self.web.set_visible(true);
         } else {
+            if was_hidden {
+                Layout::for_surface(id).place(&self.window, saved);
+            }
             self.window.set_minimized(false);
             self.window.set_visible(true);
             let _ = self.web.set_visible(true);
@@ -330,6 +442,7 @@ impl View {
 struct State {
     views: HashMap<SurfaceId, View>,
     lifecycle: SurfaceLifecycleFsm,
+    windows: WindowState,
     start: Instant,
 }
 impl State {
@@ -342,6 +455,8 @@ impl State {
             if v.deadline.is_some() {
                 return;
             }
+            v.remember(id, &mut self.windows);
+            self.windows.flush();
             self.lifecycle.hide(id, now);
             v.deadline =
                 Some(Instant::now() + Duration::from_millis(self.lifecycle.idle_delay_ms(id)));
@@ -439,8 +554,12 @@ impl State {
         cb(UiEvent::Message(id, Box::new(msg)))
     }
     fn reap(&mut self) {
+        if self.windows.flush_at.is_some_and(|at| at <= Instant::now()) {
+            self.windows.flush();
+        }
         for (id, generation) in self.lifecycle.due(self.now()) {
             if self.lifecycle.dispose_if_generation(id, generation) {
+                self.windows.flush();
                 self.views.remove(&id);
                 self.lifecycle.disposed(id, generation);
             }
@@ -481,6 +600,7 @@ impl Shell {
         let mut state = State {
             views: HashMap::new(),
             lifecycle: SurfaceLifecycleFsm::default(),
+            windows: WindowState::load(&self.dir),
             start: Instant::now(),
         };
         // The first snapshot may arrive from an engine worker before the first Show.
@@ -497,10 +617,15 @@ impl Shell {
                         state.lifecycle.set_idle_timeouts(web_ms, studio_ms);
                     }
                     UiCommand::Quit => {
+                        for (&id, view) in &state.views {
+                            view.remember(id, &mut state.windows);
+                        }
+                        state.windows.flush();
                         *flow = ControlFlow::Exit;
                         return;
                     }
                     UiCommand::Show(id, anchor) => {
+                        let saved = state.windows.get(id);
                         if let std::collections::hash_map::Entry::Vacant(entry) =
                             state.views.entry(id)
                         {
@@ -513,6 +638,7 @@ impl Shell {
                                 id,
                                 generation,
                                 initial_dark(&pending),
+                                saved,
                             ) {
                                 Ok(mut view) => {
                                     for message in pending {
@@ -529,7 +655,7 @@ impl Shell {
                             state.lifecycle.show(id);
                         }
                         if let Some(v) = state.views.get_mut(&id) {
-                            v.show(id, anchor)
+                            v.show(id, anchor, saved)
                         }
                     }
                     UiCommand::Hide(id) => {
@@ -553,16 +679,20 @@ impl Shell {
                 },
                 Event::WindowEvent {
                     window_id,
-                    event: WindowEvent::CloseRequested,
+                    event:
+                        event @ (WindowEvent::CloseRequested
+                        | WindowEvent::Moved(_)
+                        | WindowEvent::Resized(_)),
                     ..
                 } => {
-                    let id = state
-                        .views
-                        .iter()
-                        .find(|(_, v)| v.window.id() == window_id)
-                        .map(|(&id, _)| id);
-                    if let Some(id) = id {
-                        state.hide(id, &mut callback)
+                    if let Some((&id, view)) =
+                        state.views.iter().find(|(_, v)| v.window.id() == window_id)
+                    {
+                        if matches!(event, WindowEvent::CloseRequested) {
+                            state.hide(id, &mut callback);
+                        } else {
+                            view.remember(id, &mut state.windows);
+                        }
                     }
                 }
                 Event::MainEventsCleared => state.reap(),
@@ -572,6 +702,7 @@ impl Shell {
                 .views
                 .values()
                 .filter_map(|v| v.deadline)
+                .chain(state.windows.flush_at)
                 .min()
                 .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         });
@@ -598,6 +729,7 @@ mod tests {
         let mut state = State {
             views: HashMap::new(),
             lifecycle: SurfaceLifecycleFsm::default(),
+            windows: WindowState::load(&dir),
             start: Instant::now(),
         };
         for id in [
@@ -606,6 +738,11 @@ mod tests {
             SurfaceId::Studio,
         ] {
             let generation = state.lifecycle.begin_create(id);
+            let saved = (id != SurfaceId::ResultCard).then(|| {
+                let m = monitor_from_point(PhysicalPoint { x: 0, y: 0 });
+                let layout = Layout::for_surface(id);
+                resolve_window_bounds(None, layout.default, layout.min, m.work, m.scale(), &[], 25)
+            });
             let mut view = View::create(
                 &events,
                 events.create_proxy(),
@@ -613,8 +750,25 @@ mod tests {
                 id,
                 generation,
                 true,
+                saved,
             )
             .unwrap();
+            if let Some(b) = saved {
+                let check_bounds = || {
+                    assert!(!view.window.is_visible());
+                    assert_eq!(
+                        view.window.outer_position().unwrap(),
+                        PhysicalPosition::new(b.x, b.y)
+                    );
+                    assert_eq!(
+                        view.window.outer_size(),
+                        PhysicalSize::new(b.width, b.height)
+                    );
+                };
+                check_bounds();
+                Layout::for_surface(id).place(&view.window, saved);
+                check_bounds();
+            }
             view.push(HostToWebMessage::ThemeChanged {
                 dark: true,
                 mode: margin_contract::UiColorMode::Night,

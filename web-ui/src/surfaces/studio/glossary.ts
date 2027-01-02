@@ -22,6 +22,7 @@ export function createGlossaryPanel(env: StudioEnv): Panel {
   const search = h('input', { class: 'field search', attrs: { type: 'search', placeholder: '搜索原文、译法或领域', 'aria-label': '搜索术语', spellcheck: 'false' } });
   const list = h('div', { class: 'gl-list', attrs: { role: 'list' } });
   const empty = h('div', { class: 'gl-empty' });
+  const tip = h('div', { class: 'gl-tip' }, icon('bulb', 'ic sm'), '支持按领域隔离 · 留空译法即保留原词 · 译文卡片点「+ 存术语」也可随时收录');
 
   const k = h('input', { class: 'field', attrs: { type: 'text', placeholder: '原文 · 如 KV Cache', 'aria-label': '原文', maxlength: 120, spellcheck: 'false' } });
   const v = h('input', { class: 'field', attrs: { type: 'text', placeholder: '译法 · 留空 = 保留原词', 'aria-label': '译法', maxlength: 120, spellcheck: 'false' } });
@@ -65,7 +66,7 @@ export function createGlossaryPanel(env: StudioEnv): Panel {
     h('div', { class: 'st-label' }, '添加术语', h('span', { class: 'aside', text: '译法留空即保留原词不翻译' })),
     form,
     h('div', { class: 'st-label gl-label' }, h('span', { text: '全部术语' }), h('span', { class: 'flex' }), search),
-    h('div', { class: 'bento gl-card' }, h('div', { class: 'trow h' }, h('span', { text: '原文' }), h('span', { text: '译法' }), h('span', { text: '领域' }), h('span')), list, empty),
+    h('div', { class: 'bento gl-card' }, h('div', { class: 'trow h' }, h('span', { text: '原文' }), h('span', { text: '译法' }), h('span', { text: '领域' }), h('span')), list, empty, tip),
   );
 
   function render(): void {
@@ -101,15 +102,16 @@ export function createGlossaryPanel(env: StudioEnv): Panel {
         return h(
           'div',
           { class: `trow${g.enabled === false ? ' off' : ''}`, attrs: { role: 'listitem' } },
-          h('span', null, h('code', { class: 'term', text: g.k })),
-          h('span', { class: g.v ? '' : 'keep', text: g.v || '保留原词' }),
-          h('span', { class: 'muted', text: g.domain || '通用' }),
+          h('span', { attrs: { title: g.k } }, h('code', { class: 'term', text: g.k })),
+          h('span', { class: g.v ? '' : 'keep', text: g.v || '保留原词', attrs: { title: g.v } }),
+          h('span', { class: 'muted', text: g.domain || '通用', attrs: { title: g.domain } }),
           del,
         );
       }),
     );
     const q = search.value.trim();
     empty.hidden = shown.length > 0;
+    tip.hidden = !shown.length || shown.length > 5;
     setText(empty, entries.length ? `没有匹配「${q}」的术语` : '术语库还是空的 · 在译文卡片里点「+ 存术语」也能快速添加');
   }
 

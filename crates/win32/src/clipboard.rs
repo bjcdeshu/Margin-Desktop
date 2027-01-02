@@ -193,11 +193,13 @@ mod platform {
     }
     impl Open {
         fn new(h: HWND) -> io::Result<Self> {
-            for _ in 0..10 {
+            for attempt in 0..=15 {
+                if attempt != 0 {
+                    sleep(12);
+                }
                 if unsafe { OpenClipboard(h) } != 0 {
                     return Ok(Self);
                 }
-                sleep(10)
             }
             Err(io::ErrorKind::WouldBlock.into())
         }
@@ -361,8 +363,19 @@ mod platform {
             c.put(UNICODE, &bytes)
         })
     }
+    fn closed_snapshot(owner: HWND) -> io::Result<ClipboardSnapshot> {
+        let c = Open::new(owner)?;
+        let mut snap = c.snapshot()?;
+        let source = unsafe { GetClipboardOwner() };
+        drop(c);
+        snap.sequence = seq();
+        if unsafe { GetClipboardOwner() } != source {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        Ok(snap)
+    }
     pub fn snapshot_clipboard() -> io::Result<ClipboardSnapshot> {
-        worker(|h| Open::new(h)?.snapshot())
+        worker(closed_snapshot)
     }
     pub fn read_clipboard_text_or_png() -> io::Result<ClipboardContent> {
         worker(|h| {
@@ -527,7 +540,7 @@ mod platform {
     ) -> io::Result<String> {
         worker(move |owner| {
             prepare(hwnd, &cancelled)?;
-            let snap = Open::new(owner)?.snapshot()?;
+            let snap = closed_snapshot(owner)?;
             if !all && snap.has_uncloned_formats {
                 return Err(io::ErrorKind::Unsupported.into());
             }
@@ -557,6 +570,7 @@ mod platform {
                 }
                 let text = c.text();
                 c.restore(&snap)?;
+                drop(c);
                 check(hwnd)?;
                 return text.ok_or(io::ErrorKind::NotFound.into());
             }
@@ -569,6 +583,25 @@ mod platform {
         snap: Option<ClipboardSnapshot>,
     }
     impl Restore {
+        fn stage(c: Open, owner: HWND, snap: ClipboardSnapshot, bytes: &[u8]) -> io::Result<Self> {
+            c.empty()?;
+            if let Err(e) = c.stamp().and_then(|_| c.put(UNICODE, bytes)) {
+                c.restore(&snap)?;
+                return Err(e);
+            }
+            // CloseClipboard can synthesize companion text formats and advance the sequence.
+            drop(c);
+            let expected = seq();
+            // A new owner may already have copied something in the close/read gap.
+            if unsafe { GetClipboardOwner() } != owner {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(Self {
+                owner,
+                expected,
+                snap: Some(snap),
+            })
+        }
         fn finish(&mut self) -> io::Result<()> {
             if let Some(s) = self.snap.as_ref() {
                 let c = Open::new(self.owner)?;
@@ -598,17 +631,7 @@ mod platform {
             let snap = c.snapshot()?;
             check(expected_hwnd)?;
             check_cancel(&cancelled)?;
-            c.empty()?;
-            if let Err(e) = c.stamp().and_then(|_| c.put(UNICODE, &bytes)) {
-                c.restore(&snap)?;
-                return Err(e);
-            }
-            let mut guard = Restore {
-                owner,
-                expected: seq(),
-                snap: Some(snap),
-            };
-            drop(c);
+            let mut guard = Restore::stage(c, owner, snap, &bytes)?;
             // Any early return after staging (including cancellation) drops Restore.
             chord(expected_hwnd, VK_A, &cancelled)?;
             sleep(20);
@@ -617,12 +640,39 @@ mod platform {
             }
             chord(expected_hwnd, VK_V, &cancelled)?;
             sleep(settle_ms.min(5000));
-            guard.finish()
+            // The paste has already been sent. A busy clipboard must not turn it into a failure.
+            let _ = guard.finish();
+            Ok(())
         })
     }
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        #[ignore = "Requires an isolated Windows session with an empty clipboard"]
+        fn staged_sequence_is_stable_after_close_and_restore_clears_the_probe() {
+            let (expected, after_close, settled, restored) = worker(|owner| {
+                let c = Open::new(owner)?;
+                // Never modify an occupied clipboard, even when explicitly run.
+                if unsafe { CountClipboardFormats() } != 0 {
+                    return Err(io::Error::other("probe requires an empty clipboard"));
+                }
+                let snap = c.snapshot()?;
+                let mut guard = Restore::stage(c, owner, snap, &encode("probe")?)?;
+                let after_close = seq();
+                sleep(20);
+                let settled = seq();
+                guard.finish()?;
+                let _c = Open::new(owner)?;
+                Ok((guard.expected, after_close, settled, unsafe {
+                    CountClipboardFormats()
+                }))
+            })
+            .unwrap();
+            assert_eq!(expected, after_close);
+            assert_eq!(settled, after_close);
+            assert_eq!(restored, 0);
+        }
         #[test]
         fn snapshot_distinguishes_empty_marker_only_and_exotic() {
             for ids in [vec![], markers().to_vec()] {

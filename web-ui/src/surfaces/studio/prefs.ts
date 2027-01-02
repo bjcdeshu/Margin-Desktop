@@ -15,11 +15,11 @@ const HOTKEYS: ReadonlyArray<{ key: keyof HotkeySettings; label: string }> = [
 type BoolPref = 'browserAutoYield' | 'suppressTripleSpaceInSensitiveApps' | 'smartClipboardEnabled' | 'autoVisionOnEmptyOcr' | 'startWithWindows';
 
 const TOGGLES: ReadonlyArray<{ key: BoolPref; label: string; sub: string }> = [
-  { key: 'browserAutoYield', label: '浏览器前台自动礼让', sub: '浏览器在前台时交给 Margin 扩展处理，避免双重弹出' },
+  { key: 'browserAutoYield', label: '浏览器前台自动礼让', sub: '浏览器在前台时由 Margin 扩展处理' },
   { key: 'suppressTripleSpaceInSensitiveApps', label: '终端与密码框安全跳过', sub: '终端、密码框与远程会话中不触发三击空格' },
   { key: 'smartClipboardEnabled', label: '剪贴板自动识别', sub: '打开快捷双栏时自动带入剪贴板里的文字或截图' },
-  { key: 'autoVisionOnEmptyOcr', label: 'OCR 为空自动视觉精翻', sub: '默认关闭 · 开启后识别失败的截图会上传给视觉模型' },
-  { key: 'startWithWindows', label: '开机自动启动', sub: '登录 Windows 后常驻托盘，约占 40 MB 内存' },
+  { key: 'autoVisionOnEmptyOcr', label: 'OCR 为空自动视觉精翻', sub: '默认关闭 · 开启后将识别失败的截图上传至视觉模型' },
+  { key: 'startWithWindows', label: '开机自动启动', sub: '登录 Windows 后常驻托盘，空载仅占约 16 MB 内存' },
 ];
 
 const OCR_CHOICES = [60, 120, 240, 600];
@@ -111,20 +111,20 @@ export function createPrefsPanel(env: StudioEnv): Panel {
     h('div', { class: 'st-head' }, h('div', null, h('div', { class: 'st-eyebrow', text: '输入' }), h('h2', { text: '快捷键与边界' }))),
     h(
       'div',
-      { class: 'grid2 top' },
+      { class: 'prefs-grid' },
       h(
         'div',
         { class: 'col' },
         h('div', { class: 'st-label', text: '全局快捷键' }),
         h('div', { class: 'bento' }, hotkeyList),
         h('div', { class: 'st-label', text: '外观' }),
-        h('div', { class: 'bento' }, h('div', { class: 'pref-row' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: '主题模式' }), h('span', { class: 'sub', text: '深色为 WOLED 极夜优化' })), themeSeg.el)),
+        h('div', { class: 'bento' }, h('div', { class: 'pref-row' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: '主题模式' }), h('span', { class: 'sub', text: '深色适配 WOLED' })), themeSeg.el)),
         h('div', { class: 'st-label', text: '资源回收' }),
         h(
           'div',
           { class: 'bento' },
-          h('div', { class: 'pref-row stack' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: 'OCR 空闲卸载' }), h('span', { class: 'sub', text: '空闲多久后释放 PP-OCRv6 模型内存' })), ocrSlot),
-          h('div', { class: 'pref-row stack' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: '窗口空闲回收' }), h('span', { class: 'sub', text: '译文卡片与双栏隐藏多久后销毁 WebView2' })), webSlot),
+          h('div', { class: 'pref-row stack' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: 'OCR 空闲卸载' }), h('span', { class: 'sub', text: '释放 PP-OCRv6 内存' })), ocrSlot),
+          h('div', { class: 'pref-row stack' }, h('div', { class: 'pref-l' }, h('span', { class: 'nm', text: '窗口空闲回收' }), h('span', { class: 'sub', text: '释放隐藏窗口的 WebView2' })), webSlot),
         ),
       ),
       h(
@@ -211,7 +211,7 @@ export function createPrefsPanel(env: StudioEnv): Panel {
       webSlot.replaceChildren(seg.el);
     }
     if (!guideDirty && document.activeElement !== guide) guide.value = s.desktop.desktopStyleGuide ?? '';
-    setText(guideNote, s.desktop.inheritWebStyleGuide ? '已继承浏览器扩展的风格指南 · 此处内容优先' : '仅使用此处的桌面风格指南');
+    setText(guideNote, s.desktop.inheritWebStyleGuide ? '继承浏览器风格指南 · 此处优先' : '仅使用此处的桌面风格指南');
   }
 
   return {

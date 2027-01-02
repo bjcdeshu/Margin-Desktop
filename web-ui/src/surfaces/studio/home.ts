@@ -3,6 +3,7 @@ import { accel, createSwitch, sparkline } from '../../shared/controls';
 import { h, setText } from '../../shared/dom';
 import { fmtBytes, fmtCount, fmtMb, fmtRelative, splitMs } from '../../shared/format';
 import { icon } from '../../shared/icons';
+import { changeCount } from './sync';
 import { remainingCooldown, type Panel, type StudioEnv } from './types';
 
 function bigNumber(value: string, unit?: string): HTMLElement {
@@ -68,12 +69,13 @@ export function createHomePanel(env: StudioEnv): Panel {
     h('div', { class: 'grid2' }, syncCard, keysCard),
   );
 
-  function healthCard(card: ChannelHealthCard, s: StudioSnapshotMsg): HTMLElement {
+  function healthCard(card: ChannelHealthCard): HTMLElement {
     const c = card.circuit;
     const statusEl = h('span', { class: 'status' });
     const root = h('div', { class: 'bento ch-card' });
     const top = h('div', { class: 'ch-top' }, h('span', { text: card.slotLabel }), statusEl);
-    const model = h('div', { class: 'ch-model' }, h('span', { class: 'ch-prov', text: card.providerName || card.providerId }), h('span', { class: 'mdl', text: card.model }));
+    const provider = card.providerName || card.providerId;
+    const model = h('div', { class: 'ch-model', attrs: { title: `${provider} · ${card.model}` } }, h('span', { class: 'ch-prov', text: provider }), h('span', { class: 'mdl', text: card.model }));
     const metric = h('div', { class: 'ch-metric' });
     const foot = h('div', { class: 'ch-foot' });
 
@@ -104,8 +106,8 @@ export function createHomePanel(env: StudioEnv): Panel {
       foot.append(h('b', { text: card.statusSummary || (card.p50Ms !== null ? latencyVerdict(card.p50Ms) : '等待首次调用') }));
       if (card.fallbackLabel) foot.append(h('span', { class: 'muted', text: ` · 兜底 ${card.fallbackLabel}` }));
     }
+    foot.title = foot.textContent;
     root.append(top, model, metric, foot);
-    void s;
     return root;
   }
 
@@ -151,27 +153,20 @@ export function createHomePanel(env: StudioEnv): Panel {
         'div',
         { class: 'sync-titles' },
         h('div', { class: 'sync-t', text: `同步自 Chrome Margin${ver}` }),
-        h('div', { class: 'sync-s', text: rel ? `上次同步 ${rel}` : '尚未同步 · 一键沿用浏览器扩展的通道、路由与术语' }),
+        h('div', { class: 'sync-s', text: rel ? `上次同步 ${rel}` : '尚未同步 · 导入通道、路由与术语' }),
       ),
       h('span', { class: 'flex' }),
       syncBtn,
     );
     const children: HTMLElement[] = [head];
     if (pending) {
+      const conflicts = pending.conflicts ? ` · ${pending.conflicts} 项冲突` : '';
       children.push(
-        h(
-          'div',
-          { class: 'diff-sum' },
-          diffTile(`+${pending.providersAdded}`, '新增通道', 'add'),
-          diffTile(`~${pending.providersUpdated + pending.routingChanged}`, '通道 / 路由变更', 'mod'),
-          diffTile(`+${pending.glossaryAdded + pending.glossaryUpdated}`, '术语', 'add'),
-          diffTile(String(pending.conflicts), '冲突', pending.conflicts ? 'warn' : ''),
-        ),
         h(
           'div',
           { class: 'sync-note' },
           icon('alert', 'ic sm warn-ic'),
-          h('span', { text: '有一份变更预览等待确认' }),
+          h('span', { text: `${changeCount(pending)} 项变更待确认${conflicts}` }),
           h('button', { class: 'link', attrs: { type: 'button' }, on: { click: () => env.goto('sync') } }, '查看并确认', icon('arrow', 'ic sm')),
         ),
       );
@@ -181,23 +176,27 @@ export function createHomePanel(env: StudioEnv): Panel {
           'div',
           { class: 'sync-note' },
           icon('shield', 'ic sm ok-ic'),
-          h('span', { text: 'API Key 仅以 DPAPI 本机加密 · 应用前必先预览' }),
+          h('span', { text: '密钥由 DPAPI 本机加密 · 应用前预览' }),
           h('button', { class: 'link', attrs: { type: 'button' }, on: { click: () => env.goto('sync', { focus: 'paste' }) } }, '粘贴 JSON', icon('arrow', 'ic sm')),
         ),
       );
     }
-    syncCard.replaceChildren(...children);
-  }
-
-  function diffTile(value: string, label: string, cls: string): HTMLElement {
-    return h('div', { class: 'diff-item' }, h('b', { class: cls, text: value }), h('span', { text: label }));
+    yieldSwitch.set(d.browserAutoYield);
+    setText(cacheValue, fmtBytes(s.runtime.cacheBytes));
+    syncCard.replaceChildren(
+      ...children,
+      h(
+        'div',
+        { class: 'bd' },
+        h('div', { class: 'bd-row' }, h('span', { text: '浏览器前台自动礼让' }), h('span', { class: 'v' }, h('span', { text: d.browserAutoYield ? '已开启' : '已关闭' }), yieldSwitch.el)),
+        h('div', { class: 'bd-row' }, h('span', { text: 'DPAPI 加密缓存' }), h('span', { class: 'v' }, cacheValue, clearBtn)),
+      ),
+    );
   }
 
   function renderKeys(s: StudioSnapshotMsg): void {
     const hk = s.desktop.hotkeys;
     const row = (combo: HTMLElement, label: string): HTMLElement => h('div', { class: 'key-row' }, h('span', { class: 'kc' }, combo), h('span', { text: label }));
-    yieldSwitch.set(s.desktop.browserAutoYield);
-    setText(cacheValue, fmtBytes(s.runtime.cacheBytes));
     keysCard.replaceChildren(
       h(
         'div',
@@ -206,12 +205,6 @@ export function createHomePanel(env: StudioEnv): Panel {
         row(accel(hk.quickWindow), '快捷双栏'),
         row(accel(hk.directSelection), '划词直译'),
         row(h('span', { class: 'kbd-group' }, h('kbd', { text: 'Space' }), h('span', { class: 'x', text: '×3' })), '输入框内译写'),
-      ),
-      h(
-        'div',
-        { class: 'bd' },
-        h('div', { class: 'bd-row' }, h('span', { text: '浏览器前台自动礼让' }), h('span', { class: 'v' }, h('span', { class: 'v-text', text: s.desktop.browserAutoYield ? '已开启' : '已关闭' }), yieldSwitch.el)),
-        h('div', { class: 'bd-row' }, h('span', { text: 'DPAPI 加密缓存' }), h('span', { class: 'v' }, cacheValue, clearBtn)),
       ),
     );
   }
@@ -242,10 +235,10 @@ export function createHomePanel(env: StudioEnv): Panel {
       ),
       h(
         'span',
-        { class: 'pill' },
+        { class: 'pill', attrs: { title: 'OCR 模型空闲时自动卸载' } },
         h('i', { class: rt.ocrLoaded ? 'dot ok' : 'dot idle' }),
         h('b', { text: rt.ocrEngineLabel || 'OCR' }),
-        rt.ocrLoaded ? ' 已加载 · 空闲自动卸载' : ' 就绪 · 空闲自动卸载',
+        rt.ocrLoaded ? ' 已加载' : ' 就绪',
       ),
       hooksBtn,
     );
@@ -253,7 +246,7 @@ export function createHomePanel(env: StudioEnv): Panel {
     coolNodes.length = 0;
     healthGrid.replaceChildren(
       ...(s.healthCards.length
-        ? s.healthCards.map((c) => healthCard(c, s))
+        ? s.healthCards.map(healthCard)
         : [h('div', { class: 'bento empty-card' }, h('span', { text: '还没有配置通道' }), h('button', { class: 'link', attrs: { type: 'button' }, on: { click: () => env.goto('sync') } }, '从浏览器同步', icon('arrow', 'ic sm')))]),
     );
 

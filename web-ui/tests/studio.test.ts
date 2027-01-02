@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { StudioSnapshotMsg, SurfaceController, SyncPreviewDiff } from '../src/shared/contract';
 import { acceleratorFromEvent } from '../src/surfaces/studio/prefs';
@@ -92,8 +93,67 @@ describe('Margin Studio', () => {
     const t = setup();
     t.ctl.handle(snapshot());
     const label = byText(t.root, '.rail-foot span', '当前内存')!;
-    expect(label.title).toBe('控制台开启时包含界面开销；关闭后自动回落至约 15 MB 常驻');
+    expect(label.title).toContain('空载常驻约 16 MB');
     expect(label.parentElement?.textContent).toContain('14.2 MB');
+  });
+
+  it('uses a compact rail and four routing tiles at 960 × 640', () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync('src/surfaces/studio/studio.css', 'utf8');
+    const t = setup('route');
+    t.root.append(style);
+    t.root.style.cssText = 'width: 960px; height: 640px;';
+    const s = snapshot();
+    t.ctl.handle(s);
+    expect(getComputedStyle(t.root.querySelector('.rail')!).width).toBe('192px');
+    const capture = t.root.querySelector<HTMLButtonElement>('.rail-capture')!;
+    expect(capture.textContent).toContain('框选翻译');
+    expect(capture.querySelector('kbd')?.textContent).toBe('Alt+S');
+    expect(t.root.querySelector('.rail-status')?.textContent).toBe('Win顺 已连接');
+    click(capture);
+    expect(t.all('triggerRegionCapture')).toEqual([{ type: 'triggerRegionCapture' }]);
+    s.runtime.connectedWinshun = false;
+    s.desktop.hotkeys.regionTranslate = 'Ctrl+F9';
+    t.ctl.handle(s);
+    expect(capture.querySelector('kbd')?.textContent).toBe('Ctrl+F9');
+    expect(t.root.querySelector('.rail-status')?.textContent).toBe('独立托盘');
+    const grid = visiblePanel(t.root)!.querySelector('.routing-grid')!;
+    expect(getComputedStyle(grid).gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))');
+    expect(grid.querySelectorAll(':scope > .bento > .route-select')).toHaveLength(4);
+  });
+
+  it('shows the updated idle memory estimate and the short-list glossary tip', () => {
+    const t = setup('keys');
+    const s = snapshot();
+    t.ctl.handle(s);
+    expect(visiblePanel(t.root)?.textContent).toContain('登录 Windows 后常驻托盘，空载仅占约 16 MB 内存');
+    click(t.root.querySelector('.nav-btn[data-panel="terms"]'));
+    const tip = visiblePanel(t.root)!.querySelector<HTMLElement>('.gl-tip')!;
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toContain('留空译法即保留原词');
+    t.ctl.handle({ ...s, glossary: Array.from({ length: 6 }, (_, i) => ({ k: String(i), v: '' })) });
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('shows the local sync guide only outside preview and restores it on discard', () => {
+    const t = setup('sync');
+    t.ctl.handle(snapshot());
+    const guide = visiblePanel(t.root)!.querySelector<HTMLElement>('.sync-guide')!;
+    expect(guide.hidden).toBe(false);
+    expect(guide.querySelectorAll('section')).toHaveLength(2);
+    expect(guide.querySelectorAll('ol li')).toHaveLength(3);
+    for (const text of ['迁移与诊断', 'settings.json.bak', 'DPAPI', 'com.margin.desktop', '不经云端', '双重确认']) {
+      expect(guide.textContent).toContain(text);
+    }
+    t.ctl.handle({ type: 'importPreviewReady', diff, rawJson: '{}' });
+    expect(guide.hidden).toBe(true);
+    click(t.root.querySelector('.nav-btn[data-panel="home"]'));
+    expect(visiblePanel(t.root)?.querySelector('.sync-note')?.textContent).toContain('3 项变更待确认');
+    click(byText(t.root, '.sync-note .link', '查看并确认'));
+    expect(visiblePanel(t.root)?.dataset.panel).toBe('sync');
+    expect(guide.hidden).toBe(true);
+    click(byText(t.root, '.apply-bar .ghost-btn', '放弃'));
+    expect(guide.hidden).toBe(false);
   });
 
   it.each([
@@ -198,6 +258,7 @@ describe('Margin Studio', () => {
     paste.dispatchEvent(new Event('input'));
     click(byText(t.root, '.btn-primary', '预览变更'));
     expect(t.last('previewImportJson')).toEqual({ type: 'previewImportJson', rawJson: '{"providers":{}}' });
+    expect(t.root.querySelector<HTMLElement>('.sync-guide')!.hidden).toBe(true);
     expect(t.last('confirmImportJson')).toBeUndefined();
 
     t.ctl.handle({ type: 'importPreviewReady', diff, rawJson: '{"providers":{},"normalized":true}' });
@@ -213,6 +274,7 @@ describe('Margin Studio', () => {
     t.ctl.handle({ type: 'importApplied', ok: true, message: '已应用 3 项变更' });
     expect(t.root.querySelector('.apply-result')?.textContent).toContain('已应用 3 项变更');
     expect(t.root.querySelector('.diff-list')).toBeNull();
+    expect(t.root.querySelector<HTMLElement>('.sync-guide')!.hidden).toBe(false);
   });
 
   it('endpoint changes require an explicit opt-in switch', () => {

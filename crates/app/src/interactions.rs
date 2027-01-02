@@ -21,6 +21,7 @@ enum CommitError {
     FocusChanged,
     UnsafeTarget,
     ClipboardBusy,
+    Interrupted,
     ClipboardExotic,
     PasteFailed,
     EmptyResult,
@@ -32,7 +33,8 @@ impl CommitError {
         }
         match kind {
             io::ErrorKind::PermissionDenied => Self::FocusChanged,
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Self::ClipboardBusy,
+            io::ErrorKind::WouldBlock => Self::ClipboardBusy,
+            io::ErrorKind::Interrupted => Self::Interrupted,
             io::ErrorKind::Unsupported | io::ErrorKind::FileTooLarge => Self::ClipboardExotic,
             _ => Self::PasteFailed,
         }
@@ -43,6 +45,7 @@ impl CommitError {
             Self::FocusChanged => "焦点已变",
             Self::UnsafeTarget => "目标不可编辑",
             Self::ClipboardBusy => "剪贴板占用",
+            Self::Interrupted => "操作被中断",
             Self::ClipboardExotic => "剪贴板格式不支持",
             Self::PasteFailed => "粘贴失败",
             Self::EmptyResult => "译文不完整",
@@ -637,6 +640,7 @@ mod tests {
     fn error_pill_has_safe_reason_and_expires() {
         for (kind, expected) in [
             (io::ErrorKind::WouldBlock, CommitError::ClipboardBusy),
+            (io::ErrorKind::Interrupted, CommitError::Interrupted),
             (io::ErrorKind::Unsupported, CommitError::ClipboardExotic),
             (io::ErrorKind::PermissionDenied, CommitError::FocusChanged),
             (io::ErrorKind::Other, CommitError::PasteFailed),
@@ -649,6 +653,7 @@ mod tests {
         );
         for (hint, expected) in [
             (CommitError::ClipboardBusy.hint(), "剪贴板占用"),
+            (CommitError::Interrupted.hint(), "操作被中断"),
             (CommitError::FocusChanged.hint(), "焦点已变"),
             (translation_hint(ErrorCode::Timeout), "请求超时"),
             (translation_hint(ErrorCode::ProviderCooling), "通道冷却中"),

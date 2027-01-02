@@ -111,13 +111,15 @@ mod tests {
             .set_len(LIMIT)
             .unwrap();
         log.record(Stage::CommitErr(CommitError::ClipboardBusy));
+        log.record(Stage::CommitErr(CommitError::Interrupted));
         log.record(Stage::Success);
         let data = std::fs::read_to_string(&log.path).unwrap();
         std::fs::remove_file(&log.path).unwrap();
-        assert_eq!(data.lines().count(), 2);
+        assert_eq!(data.lines().count(), 3);
         assert!(data.len() < 512 && !data.contains('\0'));
         assert!(data.contains("trigger=hotkey process=editor extract=uia"));
         assert!(data.contains("commit-err(ClipboardBusy)\n"));
+        assert!(data.contains("commit-err(Interrupted)\n"));
         assert!(data.ends_with(" ok\n"));
     }
 

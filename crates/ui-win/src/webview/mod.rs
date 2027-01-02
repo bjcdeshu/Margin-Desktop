@@ -54,6 +54,8 @@ pub enum UiEvent {
 mod shell;
 #[cfg(windows)]
 mod tray;
+#[cfg(any(windows, test))]
+mod window_state;
 #[cfg(not(windows))]
 mod shell {
     use super::*;

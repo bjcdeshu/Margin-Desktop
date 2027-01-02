@@ -21,6 +21,50 @@ function setup() {
 }
 
 describe('QuickTranslate', () => {
+  it.each(['pending', 'streaming'])('replaces the glyph with a stable arc and cancels on click while %s', (phase) => {
+    const t = setup();
+    const go = t.root.querySelector<HTMLButtonElement>('.qt-src-foot .btn-primary')!;
+    t.type('Hello');
+    expect(go.querySelector('svg.ic.sm')).not.toBeNull();
+    expect(go.textContent).toBe('翻译Ctrl ↵');
+    click(go);
+    const runId = t.last('runTranslate')!.runId;
+    const arc = go.querySelector('i.att-spin.on-solid');
+    expect(arc).not.toBeNull();
+    if (phase === 'streaming') {
+      t.ctl.handle({ type: 'resultRunDelta', runId, accumulatedText: '你', providerLabel: 'p', failoverFrom: null });
+      expect(go.querySelector('.att-spin')).toBe(arc);
+    }
+    expect(go.querySelector('.ic')).toBeNull();
+    expect(go.textContent).toBe('翻译中…Esc');
+    expect(go.title).toBe('点击或按 Esc 取消翻译');
+    t.type('');
+    expect(go.disabled).toBe(false);
+    click(go);
+    expect(t.all('cancelRun')).toEqual([{ type: 'cancelRun', runId }]);
+    expect(t.all('runTranslate')).toHaveLength(1);
+    expect(go.disabled).toBe(true);
+    expect(go.querySelector('.att-spin')).toBeNull();
+    expect(go.querySelector('svg.ic.sm')).not.toBeNull();
+    expect(go.textContent).toBe('翻译Ctrl ↵');
+    expect(t.root.querySelector('.qt-md')?.textContent).toBe(phase === 'streaming' ? '你' : '');
+  });
+
+  it('restores the translate action after failure and success', () => {
+    const t = setup();
+    const go = t.root.querySelector<HTMLButtonElement>('.qt-src-foot .btn-primary')!;
+    t.type('Hello');
+    click(go);
+    t.ctl.handle({ type: 'resultRunFailed', runId: t.last('runTranslate')!.runId, code: 'timeout', message: '超时', canVision: false, retryable: true });
+    expect(go.textContent).toBe('翻译Ctrl ↵');
+    click(go);
+    expect(t.all('runTranslate')).toHaveLength(2);
+    t.ctl.handle({ type: 'resultRunCompleted', runId: t.last('runTranslate')!.runId, translatedText: '你好', providerLabel: 'p', elapsedMs: 300, cached: false, failoverFrom: null, fallbackNote: null });
+    expect(go.textContent).toBe('翻译Ctrl ↵');
+    expect(go.title).toBe('翻译 · Ctrl+Enter');
+    expect(go.querySelector('.att-spin')).toBeNull();
+  });
+
   it('keeps auto selected while the output changes from idle to inferred to host-resolved', () => {
     const t = setup();
     const chips = t.root.querySelectorAll('.lang-chip');

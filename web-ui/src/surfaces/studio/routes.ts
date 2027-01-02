@@ -33,7 +33,7 @@ function circuitBadge(c: CircuitStateView, snapshotAt: number): HTMLElement {
 }
 
 export function createRoutesPanel(env: StudioEnv): Panel {
-  const routingCard = h('div', { class: 'bento rows' });
+  const routingCard = h('div', { class: 'routing-grid' });
   const providerList = h('div', { class: 'prov-list' });
   const summary = h('div', { class: 'st-pills' });
   const tests = new Map<string, { state: 'running' | 'ok' | 'fail'; text: string }>();
@@ -72,7 +72,7 @@ export function createRoutesPanel(env: StudioEnv): Panel {
           env.send({ type: 'updateSettings', patch: { routing } });
         },
       });
-      return h('div', { class: 'rrow' }, h('div', { class: 'rrow-l' }, h('span', { class: 'nm', text: scene.label }), h('span', { class: 'sub', text: scene.hint })), select.el);
+      return h('div', { class: 'bento rrow' }, h('div', { class: 'rrow-l' }, h('span', { class: 'nm', text: scene.label }), h('span', { class: 'sub', text: scene.hint })), select.el);
     });
     routingCard.replaceChildren(...rows);
   }
@@ -111,7 +111,8 @@ export function createRoutesPanel(env: StudioEnv): Panel {
       },
     });
     const test = tests.get(p.id);
-    const testOut = h('span', { class: `test-out ${test?.state ?? ''}`, text: test?.text ?? '' });
+    const keyText = p.keyCount > 1 ? `${p.maskedKey} ×${p.keyCount}` : p.maskedKey || '未配置密钥';
+    const testOut = h('span', { class: `test-out ${test?.state ?? ''}`, text: test?.text ?? keyText, attrs: { title: test?.text ?? '脱敏显示' } });
     const testBtn = h(
       'button',
       {
@@ -122,6 +123,7 @@ export function createRoutesPanel(env: StudioEnv): Panel {
             tests.set(p.id, { state: 'running', text: '测试中…' });
             testOut.className = 'test-out running';
             testOut.textContent = '测试中…';
+            testOut.title = '测试中…';
             testBtn.disabled = true;
             env.send({ type: 'testProvider', providerId: p.id });
           },
@@ -130,7 +132,6 @@ export function createRoutesPanel(env: StudioEnv): Panel {
       icon('zap', 'ic sm'),
       h('span', { text: '测试连通' }),
     );
-    const keyText = p.keyCount > 1 ? `${p.maskedKey} ×${p.keyCount}` : p.maskedKey || '未配置密钥';
 
     return h(
       'div',
@@ -138,28 +139,24 @@ export function createRoutesPanel(env: StudioEnv): Panel {
       h(
         'div',
         { class: 'prov-top' },
-        h('span', { class: 'prov-name', text: p.name || p.id }),
+        h('span', { class: 'prov-name', text: p.name || p.id, attrs: { title: p.name || p.id } }),
         h('span', { class: 'mtag', text: p.preset }),
         p.supportsVision ? h('span', { class: 'mtag vis' }, icon('eye', 'ic xs'), '视觉') : null,
         circuitBadge(p.circuit, env.store.snapshotAt),
-        h('span', { class: 'flex' }),
+        h(
+          'div',
+          { class: 'prov-meta', attrs: { title: `${p.baseUrlDisplay} · ${p.model} · ${keyText}` } },
+          h('span', { class: 'mono', text: p.baseUrlDisplay }),
+          h('span', { class: 'sep', text: '·' }),
+          h('span', { class: 'mono strong', text: p.model }),
+        ),
         enable.el,
-      ),
-      h(
-        'div',
-        { class: 'prov-meta' },
-        h('span', { class: 'mono', text: p.baseUrlDisplay }),
-        h('span', { class: 'sep', text: '·' }),
-        h('span', { class: 'mono strong', text: p.model }),
-        h('span', { class: 'sep', text: '·' }),
-        h('span', { class: 'mono key', attrs: { title: '脱敏显示' }, text: keyText }),
       ),
       h(
         'div',
         { class: 'prov-ctl' },
         h('label', { class: 'ctl' }, h('span', { text: '兜底' }), fb.el),
         h('label', { class: 'ctl' }, h('span', { text: '思考' }), think.el),
-        h('span', { class: 'flex' }),
         testOut,
         testBtn,
       ),

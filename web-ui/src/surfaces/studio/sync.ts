@@ -43,6 +43,34 @@ export function changeCount(d: SyncPreviewDiff): number {
 
 type Phase = 'idle' | 'previewing' | 'ready' | 'applying';
 
+function syncGuide(): HTMLElement {
+  const row = (marker: Node, title: string, first: string, second: string) => h(
+    'li', null, marker, h('div', null, h('b', { text: title }), h('div', { text: first }), h('div', { text: second })),
+  );
+  const step = (n: number) => h('span', { class: 'step-number', text: String(n) });
+  return h(
+    'div', { class: 'sync-guide' },
+    h(
+      'section', { class: 'bento' },
+      h('h3', { text: '3 步安全同步流程' }),
+      h('ol', null,
+        row(step(1), '导出配置', '在浏览器打开 Margin → 迁移与诊断。', '导出文件或复制配置 JSON。'),
+        row(step(2), '预览变更', '在上方选择文件或粘贴 JSON。', '逐项核对通道、路由和术语的差异。'),
+        row(step(3), '确认应用', '自动备份原配置到 settings.json.bak。', '密钥由 Windows DPAPI 加密保存。'),
+      ),
+    ),
+    h(
+      'section', { class: 'bento' },
+      h('h3', { text: '本机安全边界与直连宿主' }),
+      h('ul', null,
+        row(icon('chrome'), 'Chrome Native Messaging', '桌面端直连协议已就绪。', '宿主名为 com.margin.desktop。'),
+        row(icon('monitor'), '仅在本机同步', '配置比对和导入都在这台电脑上完成。', '同步过程不经云端。'),
+        row(icon('shield'), '接口变更双重确认', '覆盖接口地址和沿用旧密钥默认均关闭。', '如需启用，请分别确认。'),
+      ),
+    ),
+  );
+}
+
 export function createSyncPanel(env: StudioEnv): Panel {
   let phase: Phase = 'idle';
   let preserveCredentials = true;
@@ -88,6 +116,7 @@ export function createSyncPanel(env: StudioEnv): Panel {
   );
 
   const previewHost = h('div', { class: 'preview-host' });
+  const guide = syncGuide();
   const resultBanner = h('div', { class: 'apply-result', attrs: { role: 'status' } });
   resultBanner.hidden = true;
 
@@ -102,6 +131,7 @@ export function createSyncPanel(env: StudioEnv): Panel {
       pasteWrap,
     ),
     resultBanner,
+    guide,
     previewHost,
   );
 
@@ -130,6 +160,7 @@ export function createSyncPanel(env: StudioEnv): Panel {
 
   function renderPreview(): void {
     const pending = env.store.pendingPreview;
+    guide.hidden = phase !== 'idle' || !!pending;
     if (phase === 'previewing' && !pending) {
       previewHost.replaceChildren(h('div', { class: 'bento preview-wait' }, h('i', { class: 'att-spin' }), '正在比对当前配置…'));
       return;
@@ -144,7 +175,7 @@ export function createSyncPanel(env: StudioEnv): Panel {
 
     const tiles = h(
       'div',
-      { class: 'diff-sum wide' },
+      { class: 'diff-sum' },
       tile(`+${d.providersAdded}`, '新增通道', 'add'),
       tile(`~${d.providersUpdated}`, '更新通道', 'mod'),
       tile(`~${d.routingChanged}`, '路由变更', 'mod'),

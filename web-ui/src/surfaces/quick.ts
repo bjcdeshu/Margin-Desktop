@@ -154,12 +154,23 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   const count = h('b', { text: '0' });
   const counter = h('span', { class: 'count' }, count, ` / ${SOFT_LIMIT.toLocaleString('en-US')}`);
   const clearBtn = h('button', { class: 'ghost-btn', attrs: { type: 'button' }, text: '清空', on: { click: () => clearAll() } });
+  const goIconWrap = h('span', { class: 'qt-go-icon', attrs: { 'aria-hidden': 'true' } }, icon('translate', 'ic sm'));
+  const goLabel = h('span', { text: '翻译' });
+  const goHint = h('kbd', { text: 'Ctrl ↵' });
   const goBtn = h(
     'button',
-    { class: 'btn-primary', attrs: { type: 'button', title: '翻译 · Ctrl+Enter' }, on: { click: () => translate() } },
-    icon('translate', 'ic sm'),
-    h('span', { text: '翻译' }),
-    h('kbd', { text: 'Ctrl ↵' }),
+    {
+      class: 'btn-primary',
+      attrs: { type: 'button', title: '翻译 · Ctrl+Enter' },
+      on: {
+        click: () => {
+          if (!cancel()) translate();
+        },
+      },
+    },
+    goIconWrap,
+    goLabel,
+    goHint,
   );
   const srcPane = h(
     'section',
@@ -235,7 +246,23 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     const n = input.value.length;
     setText(count, n.toLocaleString('en-US'));
     counter.classList.toggle('over', n > SOFT_LIMIT);
-    goBtn.disabled = !input.value.trim() && !attachment?.token;
+    updateGoButton();
+  }
+
+  function isBusy(): boolean {
+    return run.status === 'pending' || run.status === 'streaming';
+  }
+
+  function updateGoButton(): void {
+    const busy = isBusy();
+    goBtn.disabled = !busy && !input.value.trim() && !attachment?.token;
+    // Keep the same arc mounted across streaming deltas so its motion stays continuous.
+    if (goBtn.classList.contains('busy') === busy) return;
+    goBtn.classList.toggle('busy', busy);
+    goIconWrap.replaceChildren(busy ? h('i', { class: 'att-spin on-solid' }) : icon('translate', 'ic sm'));
+    setText(goLabel, busy ? '翻译中…' : '翻译');
+    setText(goHint, busy ? 'Esc' : 'Ctrl ↵');
+    goBtn.title = busy ? '点击或按 Esc 取消翻译' : '翻译 · Ctrl+Enter';
   }
 
   function resetOutput(): void {
@@ -267,7 +294,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
       input.focus();
       return;
     }
-    if ((run.status === 'pending' || run.status === 'streaming') && run.runId) ctx.send({ type: 'cancelRun', runId: run.runId });
+    if (isBusy() && run.runId) ctx.send({ type: 'cancelRun', runId: run.runId });
     const runId = newRunId();
     beginRun(runId, text, useVision);
     ctx.send({
@@ -297,7 +324,7 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
   }
 
   function cancel(): boolean {
-    if ((run.status === 'pending' || run.status === 'streaming') && run.runId) {
+    if (isBusy() && run.runId) {
       ctx.send({ type: 'cancelRun', runId: run.runId });
       finishCancellation();
       renderOut();
@@ -418,10 +445,9 @@ export function mountQuickTranslate(root: HTMLElement, ctx: SurfaceContext): Sur
     if (run.status === 'done' && run.elapsedMs !== null) parts.push(run.cached ? '缓存' : fmtMs(run.elapsedMs));
     setText(meta, parts.join(' · '));
     meta.title = run.fallbackNote ?? '';
-    const busy = run.status === 'pending' || run.status === 'streaming';
-    goBtn.classList.toggle('busy', busy);
+    updateGoButton();
     copyBtn.disabled = !run.text.trim();
-    retryBtn.disabled = busy || !run.lastRequest;
+    retryBtn.disabled = isBusy() || !run.lastRequest;
     glossBtn.disabled = run.status === 'idle';
     visionBtn.title = attachment?.token && canVision ? '用视觉模型精翻附加的图片' : '框选屏幕区域识别并翻译';
   }

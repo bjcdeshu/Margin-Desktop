@@ -66,15 +66,30 @@ export function mountStudio(root: HTMLElement, ctx: SurfaceContext, initialPanel
 
   const memVal = h('span', { text: '—' });
   const verVal = h('span', { text: '—' });
+  const captureKey = h('kbd');
+  const capture = h(
+    'button',
+    {
+      class: 'rail-capture',
+      attrs: { type: 'button', disabled: true },
+      on: { click: () => ctx.send({ type: 'triggerRegionCapture' }) },
+    },
+    icon('scan'),
+    '框选翻译',
+    captureKey,
+  );
+  const hostStatus = h('div', { class: 'rail-status' });
   const rail = h(
     'aside',
     { class: 'rail' },
     h('div', { class: 'rail-brand' }, h('div', { class: 'wm', text: 'Margin Studio' }), h('div', { class: 's', text: '桌面翻译引擎' })),
     nav,
+    h('div', { class: 'rail-tools' }, h('div', { class: 'rail-label', text: '快捷操作' }), capture),
     h(
       'div',
       { class: 'rail-foot' },
-      h('div', { class: 'r' }, h('span', { text: '当前内存', attrs: { title: '控制台开启时包含界面开销；关闭后自动回落至约 15 MB 常驻' } }), memVal),
+      hostStatus,
+      h('div', { class: 'r' }, h('span', { text: '当前内存', attrs: { title: '控制台开启时包含界面开销，空载常驻约 16 MB' } }), memVal),
       h('div', { class: 'r' }, h('span', { text: '版本' }), verVal),
     ),
   );
@@ -142,6 +157,11 @@ export function mountStudio(root: HTMLElement, ctx: SurfaceContext, initialPanel
     store.snapshot = s;
     store.snapshotAt = Date.now();
     loading.hidden = true;
+    capture.disabled = false;
+    captureKey.textContent = s.desktop.hotkeys.regionTranslate;
+    captureKey.hidden = !captureKey.textContent;
+    capture.title = captureKey.hidden ? '框选翻译' : `框选翻译 · ${captureKey.textContent}`;
+    hostStatus.replaceChildren(h('i', { class: 'dot ok' }), s.runtime.connectedWinshun ? 'Win顺 已连接' : '独立托盘');
     memVal.textContent = fmtMb(s.runtime.workingSetMb);
     verVal.textContent = s.runtime.version.replace(/^v?/, 'v');
     for (const p of Object.values(panels)) p.update(s);
